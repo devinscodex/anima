@@ -30,7 +30,7 @@ layers, opacity, rotating the view, animation, TART, presentation.
     ./run.sh                             # tests (Linux)
     ./run.sh /mnt/c/Users/<you>/anima    # tests, then anima.exe (from WSL)
 
-Needs bpx (Bloodpixel, in [bloodclock](https://github.com/devinscodex/bloodclock)) at `~/projects/bpx`
+Needs [bpx](https://github.com/devinscodex/bloodpixel) (Bloodpixel) at `~/projects/bpx`
 and Blood 0.0.27 on both sides. `doc.blood` is the picture and its history,
 `main.blood` the tools and files. The window, pen input, view, menu and dialogs
 are bpx's `app` package.
