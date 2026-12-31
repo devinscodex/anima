@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Service
+ServiceTypes=Krita/PythonPlugin
+X-KDE-Library=anima_angleref
+X-Python-2-Compatible=false
+Name=Anima Angle Reference
+Comment=Turnable 3D reference head to draw from
