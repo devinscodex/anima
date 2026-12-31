@@ -10,9 +10,11 @@ blood=${BLOOD:-$HOME/.local/blood-toolchain/blood}
 stage() {
     mkdir -p "$1/bpx" "$1/anima"
     cp "$bpx"/bpx/*.blood "$bpx"/bpx/*.c "$1/bpx/"
+    mkdir -p "$1/app"
+    cp "$bpx"/app/*.blood "$bpx"/app/*.c "$1/app/"
     cp "$bpx"/package.lock "$1/"
-    cp ./*.blood win.c "$1/anima/"
-    echo 'Workspace { members: ["bpx", "anima"] }' > "$1/workspace.blood"
+    cp ./*.blood "$1/anima/"
+    echo 'Workspace { members: ["bpx", "app", "anima"] }' > "$1/workspace.blood"
 }
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT

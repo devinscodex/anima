@@ -3,11 +3,11 @@ Package {
     version: "0.1.0"
     entry: "anima.main"
     deps: [
+        Dep { name: "app", allow_ffi: true }
         Dep { name: "bpx", allow_ffi: true }
         Dep { name: "image", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["anima_*"]
-        windows: Link { c_sources: ["win.c"], libs: ["user32", "gdi32", "comdlg32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

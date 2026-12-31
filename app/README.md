@@ -1,4 +1,4 @@
-# Anima paint, version 0.1 (Windows)
+# Anima paint, version 0.2 (Windows)
 
 Pen painting on one opaque picture: pressure sets the line width, the pen's
 eraser end erases, undo and redo, mirror, zoom, pan, PNG in and out.
@@ -30,6 +30,7 @@ layers, opacity, rotating the view, animation, TART, presentation.
     ./run.sh                             # tests (Linux)
     ./run.sh /mnt/c/Users/<you>/anima    # tests, then anima.exe (from WSL)
 
-Needs [bpx](https://github.com/devinscodex/bpx) (Bloodpixel) at `~/projects/bpx`
+Needs bpx (Bloodpixel, in [bloodclock](https://github.com/devinscodex/bloodclock)) at `~/projects/bpx`
 and Blood 0.0.27 on both sides. `doc.blood` is the picture and its history,
-`main.blood` the tools and files, `win.c` the window and input.
+`main.blood` the tools and files. The window, pen input, view, menu and dialogs
+are bpx's `app` package.
