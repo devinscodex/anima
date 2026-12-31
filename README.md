@@ -1,5 +1,7 @@
 # Anima
 
+Paint program for Windows: [`app/`](app/README.md). Below, a Krita plugin.
+
 ## Angle Reference
 
 A dockable 3D reference head for Krita: turn it to any angle and draw from it. No photos, no network,

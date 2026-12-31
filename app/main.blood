@@ -1,0 +1,547 @@
+namespace anima
+
+// Window, tools and files. Command numbers are those of win.c.
+
+const DOWN: u32 = 1u32
+const MOVE: u32 = 2u32
+const UP: u32 = 3u32
+const KEY: u32 = 4u32
+const REDRAW: u32 = 5u32
+const CLOSE: u32 = 6u32
+const COMMAND: u32 = 7u32
+const WHEEL: u32 = 8u32
+
+const CTRL: u32 = 1u32
+const SPACE: u32 = 2u32
+
+const NEW: u32 = 1u32
+const OPEN: u32 = 2u32
+const SAVE: u32 = 3u32
+const SAVE_AS: u32 = 4u32
+const EXIT: u32 = 5u32
+const UNDO: u32 = 10u32
+const REDO: u32 = 11u32
+const CLEAR: u32 = 12u32
+const ZOOM_IN: u32 = 20u32
+const ZOOM_OUT: u32 = 21u32
+const FIT: u32 = 22u32
+const ACTUAL: u32 = 23u32
+const MIRROR: u32 = 24u32
+const BRUSH: u32 = 30u32
+const ERASER: u32 = 31u32
+const SMALLER: u32 = 32u32
+const LARGER: u32 = 33u32
+const SOFT: u32 = 34u32
+const NORMAL: u32 = 35u32
+const FIRM: u32 = 36u32
+const STEADY: u32 = 37u32
+
+const WIDE: u64 = 2048u64
+const HIGH: u64 = 1536u64
+/// Largest side of a picture opened from a file.
+const LARGEST: u64 = 4096u64
+const COLOURS: u64 = 12u64
+
+@repr(C) @derive(Copy)
+struct Event {
+    kind: u32
+    pressure: u32
+    tool: u32
+    buttons: u32
+    has_pressure: u32
+    key: u32
+    mods: u32
+    x: f32
+    y: f32
+}
+
+extern service Screen {
+    fn open() -> u32 = "anima_open"
+    fn next(mut e: Event) = "anima_next"
+    fn client(mut w: u32, mut h: u32, mut dpi: u32) = "anima_client"
+    fn present(pixels: [u8], w: u32, h: u32, zoom: f32, ox: f32, oy: f32, mirror: u32, left: u32, x0: i32, y0: i32, x1: i32, y1: i32) = "anima_present"
+    fn bar(pixels: [u8], w: u32, h: u32) = "anima_bar"
+    fn check(id: u32, on: u32) = "anima_check"
+    fn title(text: [u8]) = "anima_title"
+    fn ask() -> u32 = "anima_ask"
+    fn say(text: [u8]) = "anima_say"
+    fn pick(save: u32, mut out: [u8]) -> u32 = "anima_pick"
+    fn write(path: [u8], data: [u8]) -> u32 = "anima_write"
+}
+
+struct App {
+    doc: Doc
+    path: str
+    changed: bool
+    // View: picture point at the canvas's top left, and screen pixels per picture pixel.
+    zoom: f32
+    ox: f32
+    oy: f32
+    mirror: bool
+    // Client size and the tool bar's width.
+    cw: u32
+    ch: u32
+    bar: u32
+    colour: u64
+    size: f32
+    erasing: bool
+    curve: u32
+    steady: bool
+    drawing: bool
+    panning: bool
+    last_x: f32
+    last_y: f32
+    grab_x: f32
+    grab_y: f32
+}
+
+fn flag(on: bool) -> u32 { if on { 1u32 } else { 0u32 } }
+
+fn colour(i: u64) -> bpx.Color {
+    let (r, g, b) = match i {
+        0u64 => (20u8, 20u8, 24u8),
+        1u64 => (255u8, 255u8, 255u8),
+        2u64 => (128u8, 128u8, 128u8),
+        3u64 => (180u8, 35u8, 44u8),
+        4u64 => (226u8, 110u8, 40u8),
+        5u64 => (240u8, 204u8, 60u8),
+        6u64 => (78u8, 154u8, 81u8),
+        7u64 => (47u8, 111u8, 191u8),
+        8u64 => (120u8, 70u8, 170u8),
+        9u64 => (226u8, 130u8, 170u8),
+        10u64 => (122u8, 70u8, 30u8),
+        _ => (242u8, 200u8, 165u8),
+    }
+    bpx.Color { r, g, b }
+}
+
+pub fn main() {
+    provide { std.sys.Host } {
+        provide { bpx.System } {
+            provide { Screen } {
+                run()
+            }
+        }
+    }
+}
+
+fn run() needs { Screen, bpx.System } {
+    if Screen.open() == 0u32 { return }
+    let a = App {
+        doc: blank(WIDE, HIGH), path: "", changed: false,
+        zoom: 1.0, ox: 0.0, oy: 0.0, mirror: false, cw: 0u32, ch: 0u32, bar: 0u32,
+        colour: 0u64, size: 12.0, erasing: false, curve: NORMAL, steady: false,
+        drawing: false, panning: false, last_x: 0.0, last_y: 0.0, grab_x: 0.0, grab_y: 0.0
+    }
+    measure(mut a)
+    if bpx.arg(1u32) is .Some(path) {
+        open_file(mut a, path)
+    }
+    fit(mut a)
+    marks(a)
+    name(a)
+    redraw(a)
+    let e = Event { kind: 0u32, pressure: 0u32, tool: 0u32, buttons: 0u32, has_pressure: 0u32, key: 0u32, mods: 0u32, x: 0.0, y: 0.0 }
+    while true {
+        Screen.next(mut e)
+        if e.kind == CLOSE {
+            if may_discard(mut a) { break }
+        } else if e.kind == COMMAND {
+            if e.key == EXIT {
+                if may_discard(mut a) { break }
+            } else {
+                command(mut a, e.key)
+            }
+        } else if e.kind == KEY {
+            let id = shortcut(e.key, e.mods)
+            if id != 0u32 { command(mut a, id) }
+        } else if e.kind == REDRAW {
+            measure(mut a)
+            redraw(a)
+        } else if e.kind == WHEEL {
+            zoom_at(mut a, if e.key != 0u32 { 1.25 } else { 0.8 }, e.x, e.y)
+        } else {
+            pointer(mut a, e)
+        }
+    }
+}
+
+fn measure(mut a: App) needs { Screen } {
+    let w = 0u32
+    let h = 0u32
+    let dpi = 0u32
+    Screen.client(mut w, mut h, mut dpi)
+    a.cw = w
+    a.ch = h
+    a.bar = std.num.max(dpi, 96u32) * 2u32 / 3u32
+}
+
+fn shortcut(key: u32, mods: u32) -> u32 {
+    // Virtual key codes.
+    if mods & CTRL != 0u32 {
+        match key {
+            78u32 => NEW,
+            79u32 => OPEN,
+            83u32 => SAVE,
+            90u32 => UNDO,
+            89u32 => REDO,
+            _ => 0u32,
+        }
+    } else {
+        match key {
+            66u32 => BRUSH,
+            69u32 => ERASER,
+            219u32 => SMALLER,
+            221u32 => LARGER,
+            187u32 | 107u32 => ZOOM_IN,
+            189u32 | 109u32 => ZOOM_OUT,
+            48u32 | 96u32 => FIT,
+            49u32 | 97u32 => ACTUAL,
+            77u32 => MIRROR,
+            83u32 => STEADY,
+            _ => 0u32,
+        }
+    }
+}
+
+fn command(mut a: App, id: u32) needs { Screen, bpx.System } {
+    // Files and history must not change under a stroke in progress.
+    if a.drawing { return }
+    if id == NEW {
+        if !may_discard(mut a) { return }
+        a.doc = blank(WIDE, HIGH)
+        a.path = ""
+        a.changed = false
+        fit(mut a)
+    } else if id == OPEN {
+        if !may_discard(mut a) { return }
+        if pick(false) is .Some(path) {
+            open_file(mut a, path)
+            fit(mut a)
+        }
+    } else if id == SAVE {
+        let _ = save(mut a, false)
+    } else if id == SAVE_AS {
+        let _ = save(mut a, true)
+    } else if id == UNDO {
+        if undo(mut a.doc) { a.changed = true }
+    } else if id == REDO {
+        if redo(mut a.doc) { a.changed = true }
+    } else if id == CLEAR {
+        clear_all(mut a.doc)
+        if commit(mut a.doc) { a.changed = true }
+    } else if id == ZOOM_IN {
+        zoom_at(mut a, 1.25, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
+    } else if id == ZOOM_OUT {
+        zoom_at(mut a, 0.8, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
+    } else if id == FIT {
+        fit(mut a)
+    } else if id == ACTUAL {
+        zoom_at(mut a, 1.0 / a.zoom, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
+    } else if id == MIRROR {
+        a.mirror = !a.mirror
+    } else if id == BRUSH {
+        a.erasing = false
+    } else if id == ERASER {
+        a.erasing = true
+    } else if id == SMALLER {
+        a.size = (a.size / 1.4).max(1.0)
+    } else if id == LARGER {
+        a.size = (a.size * 1.4).min(300.0)
+    } else if id >= SOFT && id <= FIRM {
+        a.curve = id
+    } else if id == STEADY {
+        a.steady = !a.steady
+    }
+    marks(a)
+    name(a)
+    redraw(a)
+}
+
+fn marks(a: App) needs { Screen } {
+    Screen.check(MIRROR, flag(a.mirror))
+    Screen.check(BRUSH, flag(!a.erasing))
+    Screen.check(ERASER, flag(a.erasing))
+    Screen.check(SOFT, flag(a.curve == SOFT))
+    Screen.check(NORMAL, flag(a.curve == NORMAL))
+    Screen.check(FIRM, flag(a.curve == FIRM))
+    Screen.check(STEADY, flag(a.steady))
+}
+
+fn name(a: App) needs { Screen } {
+    let star = if a.changed { "* " } else { "" }
+    let file = if a.path == "" { "untitled" } else { a.path }
+    let text = std.bytes.of_str("$star$file - Anima")
+    Screen.title(text.view_of())
+}
+
+fn say(text: str) needs { Screen } {
+    let bytes = std.bytes.of_str(text)
+    Screen.say(bytes.view_of())
+}
+
+fn pick(save: bool) -> Option<str> needs { Screen } {
+    let out: Vec<u8> = std.Vec.filled(2048u64, 0u8)
+    let n = Screen.pick(flag(save), mut out)
+    if n == 0u32 { return .None }
+    out.truncate(n.to_u64())
+    (try std.bytes.Bytes.from_vec(move out).to_str()).ok()
+}
+
+/// Ask about unsaved work; true when it is safe to drop the picture.
+fn may_discard(mut a: App) -> bool needs { Screen, bpx.System } {
+    if !a.changed { return true }
+    let answer = Screen.ask()
+    if answer == 1u32 { return save(mut a, false) }
+    answer == 2u32
+}
+
+fn save(mut a: App, choose: bool) -> bool needs { Screen } {
+    let path = a.path.clone()
+    if choose || path == "" {
+        let .Some(chosen) = pick(true) else { return false }
+        path = chosen
+    }
+    let pixels = a.doc.pixels.clone()
+    let picture = image.Image { w: a.doc.w.to_u32(), h: a.doc.h.to_u32(), pixels }
+    let .Some(data) = (try image.png.encode(picture)).ok() else {
+        say("Could not make the PNG.")
+        return false
+    }
+    let name_bytes = std.bytes.of_str(path)
+    if Screen.write(name_bytes.view_of(), data.view_of()) == 0u32 {
+        say("Could not write $path")
+        return false
+    }
+    a.path = path.clone()
+    a.changed = false
+    name(a)
+    true
+}
+
+fn open_file(mut a: App, path: str) needs { Screen, bpx.System } {
+    let .Some(bytes) = bpx.read_file(path, 100000000u32) else {
+        say("Could not read $path")
+        return
+    }
+    let .Some(img) = (try image.decode(bytes.view_of(), image.Caps.default())).ok() else {
+        say("Not a picture Anima can read: $path")
+        return
+    }
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    if w == 0u64 || h == 0u64 || w > LARGEST || h > LARGEST || img.pixels.len() != w * h * 4u64 {
+        say("Pictures up to 4096 x 4096 only: $path")
+        return
+    }
+    // Anima has one opaque layer: lay transparency over white.
+    let pixels: Vec<u8> = std.Vec.filled(w * h * 4u64, 255u8)
+    for i in 0..w * h {
+        let o = i * 4u64
+        let alpha = img.pixels[o + 3u64].to_u32()
+        for c in 0..3u64 {
+            pixels[o + c] = ((img.pixels[o + c].to_u32() * alpha + 255u32 * (255u32 - alpha) + 127u32) / 255u32).to_u8()
+        }
+    }
+    a.doc = of_pixels(w, h, move pixels)
+    // Saving a JPEG or other file would put PNG data under its name.
+    a.path = if path.ends_with(".png") || path.ends_with(".PNG") { path.clone() } else { "" }
+    a.changed = false
+}
+
+fn view_width(a: App) -> f32 { a.cw.to_f32() - a.bar.to_f32() }
+
+fn fit(mut a: App) {
+    let vw = view_width(a).max(1.0)
+    let vh = a.ch.to_f32().max(1.0)
+    a.zoom = (vw / a.doc.w.to_f32()).min(vh / a.doc.h.to_f32()) * 0.95
+    a.ox = a.doc.w.to_f32() / 2.0 - vw / a.zoom / 2.0
+    a.oy = a.doc.h.to_f32() / 2.0 - vh / a.zoom / 2.0
+}
+
+/// Canvas column of a client x, and back: the same sum as win.c.
+fn column(a: App, x: f32) -> f32 {
+    if a.mirror { a.cw.to_f32() - x } else { x - a.bar.to_f32() }
+}
+
+fn picture_x(a: App, x: f32) -> f32 { a.ox + column(a, x) / a.zoom }
+fn picture_y(a: App, y: f32) -> f32 { a.oy + y / a.zoom }
+
+fn zoom_at(mut a: App, factor: f32, x: f32, y: f32) needs { Screen } {
+    let px = picture_x(a, x)
+    let py = picture_y(a, y)
+    a.zoom = (a.zoom * factor).max(0.05).min(32.0)
+    a.ox = px - column(a, x) / a.zoom
+    a.oy = py - y / a.zoom
+    redraw(a)
+}
+
+fn redraw(a: App) needs { Screen } {
+    show(a, 0i32, 0i32, a.cw.to_i32(), a.ch.to_i32())
+    tool_bar(a)
+}
+
+fn show(a: App, x0: i32, y0: i32, x1: i32, y1: i32) needs { Screen } {
+    Screen.present(a.doc.pixels.view_of(), a.doc.w.to_u32(), a.doc.h.to_u32(), a.zoom, a.ox, a.oy,
+        flag(a.mirror), a.bar, x0, y0, x1, y1)
+}
+
+/// Draw one segment and show what it covered.
+fn segment(mut a: App, x: f32, y: f32, width: f32, ink: bpx.Color) needs { Screen } {
+    paint(mut a.doc, a.last_x, a.last_y, x, y, width, ink)
+    let pad = width / 2.0 + 2.0
+    let left = (a.last_x.min(x) - pad - a.ox) * a.zoom
+    let right = (a.last_x.max(x) + pad - a.ox) * a.zoom
+    let top = (a.last_y.min(y) - pad - a.oy) * a.zoom
+    let bottom = (a.last_y.max(y) + pad - a.oy) * a.zoom
+    let x0 = if a.mirror { a.cw.to_f32() - right } else { a.bar.to_f32() + left }
+    let x1 = if a.mirror { a.cw.to_f32() - left } else { a.bar.to_f32() + right }
+    show(a, x0.to_i32() - 2i32, top.to_i32() - 2i32, x1.to_i32() + 2i32, bottom.to_i32() + 2i32)
+    a.last_x = x
+    a.last_y = y
+}
+
+fn pointer(mut a: App, e: Event) needs { Screen, bpx.System } {
+    if e.kind == UP {
+        if a.drawing && commit(mut a.doc) && !a.changed {
+            a.changed = true
+            name(a)
+        }
+        a.drawing = false
+        a.panning = false
+        return
+    }
+    if e.kind == DOWN {
+        if e.x < a.bar.to_f32() {
+            tapped(mut a, e.x, e.y)
+            return
+        }
+        // Space or the middle button drags the view.
+        if e.mods & SPACE != 0u32 || e.buttons & 4u32 != 0u32 {
+            a.panning = true
+            a.grab_x = picture_x(a, e.x)
+            a.grab_y = picture_y(a, e.y)
+            return
+        }
+        // The right button is left alone.
+        if e.tool == 0u32 && e.buttons & 1u32 == 0u32 { return }
+        a.drawing = true
+        a.last_x = picture_x(a, e.x)
+        a.last_y = picture_y(a, e.y)
+    }
+    if a.panning {
+        a.ox = a.grab_x - column(a, e.x) / a.zoom
+        a.oy = a.grab_y - e.y / a.zoom
+        redraw(a)
+        return
+    }
+    if !a.drawing { return }
+    let force = if e.has_pressure != 0u32 { (e.pressure.to_f32() / 1024.0).min(1.0) } else { 1.0 }
+    let shaped = if a.curve == SOFT { force.sqrt() } else if a.curve == FIRM { force * force } else { force }
+    let erasing = a.erasing || e.tool == 2u32
+    let width = (a.size * (0.1 + 0.9 * shaped)).max(1.0) * (if erasing { 3.0 } else { 1.0 })
+    let ink = if erasing { colour(1u64) } else { colour(a.colour) }
+    let x = picture_x(a, e.x)
+    let y = picture_y(a, e.y)
+    if a.steady && e.kind == MOVE {
+        // Follow a third of the way, which smooths a shaky hand.
+        x = a.last_x + (x - a.last_x) * 0.35
+        y = a.last_y + (y - a.last_y) * 0.35
+    }
+    segment(mut a, x, y, width, ink)
+}
+
+// The tool bar is a column of square cells, two colours to a row:
+// brush, eraser, undo, redo, five sizes, then the colours.
+const SIZES: u64 = 5u64
+
+fn preset(i: u64) -> f32 {
+    match i {
+        0u64 => 3.0,
+        1u64 => 6.0,
+        2u64 => 12.0,
+        3u64 => 28.0,
+        _ => 64.0,
+    }
+}
+
+/// Height of one cell: the bar's width, less when the window is short.
+fn cell(a: App) -> f32 {
+    let rows = 4u64 + SIZES + COLOURS / 2u64
+    a.bar.to_f32().min(a.ch.to_f32() / rows.to_f32())
+}
+
+fn tapped(mut a: App, x: f32, y: f32) needs { Screen, bpx.System } {
+    let row = clip(y / cell(a), 1000u64)
+    if row == 0u64 { command(mut a, BRUSH) }
+    else if row == 1u64 { command(mut a, ERASER) }
+    else if row == 2u64 { command(mut a, UNDO) }
+    else if row == 3u64 { command(mut a, REDO) }
+    else if row < 4u64 + SIZES {
+        a.size = preset(row - 4u64)
+        redraw(a)
+    } else {
+        swatch(mut a, x, y)
+    }
+}
+
+fn swatch(mut a: App, x: f32, y: f32) needs { Screen } {
+    let top = cell(a) * (4u64 + SIZES).to_f32()
+    let row = clip((y - top) / cell(a), 1000u64)
+    let i = row * 2u64 + (if x < a.bar.to_f32() / 2.0 { 0u64 } else { 1u64 })
+    if i >= COLOURS { return }
+    a.colour = i
+    a.erasing = false
+    marks(a)
+    redraw(a)
+}
+
+fn dot(mut out: [u8], w: u64, x: f32, y: f32, d: f32, ink: bpx.Color) {
+    bpx.line(mut out, w, x, y, x, y, d, ink)
+}
+
+fn tool_bar(a: App) needs { Screen } {
+    let w = a.bar.to_u64()
+    let h = a.ch.to_u64()
+    if w == 0u64 || h == 0u64 { return }
+    let out: Vec<u8> = std.Vec.filled(w * h * 4u64, 0u8)
+    for i in 0..w * h {
+        out[i * 4u64] = 38u8
+        out[i * 4u64 + 1u64] = 33u8
+        out[i * 4u64 + 2u64] = 30u8
+        out[i * 4u64 + 3u64] = 255u8
+    }
+    let c = cell(a)
+    let mid = w.to_f32() / 2.0
+    let pale = bpx.Color { r: 232u8, g: 220u8, b: 196u8 }
+    let picked = bpx.Color { r: 180u8, g: 35u8, b: 44u8 }
+    // The chosen tool and size sit on a red disc.
+    dot(mut out, w, mid, c * (if a.erasing { 1.5 } else { 0.5 }), c * 0.9, picked)
+    for i in 0..SIZES {
+        let y = c * (4.5 + i.to_f32())
+        if a.size == preset(i) { dot(mut out, w, mid, y, c * 0.9, picked) }
+        dot(mut out, w, mid, y, c * (0.12 + 0.14 * i.to_f32()), pale)
+    }
+    // Brush: a slanted stroke with a tip. Eraser: a blunt block.
+    bpx.line(mut out, w, mid - c * 0.2, c * 0.7, mid + c * 0.22, c * 0.28, c * 0.1, pale)
+    dot(mut out, w, mid - c * 0.2, c * 0.7, c * 0.24, pale)
+    bpx.line(mut out, w, mid - c * 0.12, c * 1.62, mid + c * 0.12, c * 1.38, c * 0.3, pale)
+    // Undo and redo arrows.
+    for i in 0..2u64 {
+        let y = c * (2.5 + i.to_f32())
+        let side: f32 = if i == 0u64 { -1.0 } else { 1.0 }
+        let tip = mid + side * c * 0.28
+        bpx.line(mut out, w, mid - c * 0.28, y, mid + c * 0.28, y, c * 0.08, pale)
+        bpx.line(mut out, w, tip, y, tip - side * c * 0.18, y - c * 0.18, c * 0.08, pale)
+        bpx.line(mut out, w, tip, y, tip - side * c * 0.18, y + c * 0.18, c * 0.08, pale)
+    }
+    let top = c * (4u64 + SIZES).to_f32()
+    for i in 0..COLOURS {
+        let x = mid * (0.5 + (i % 2u64).to_f32())
+        let y = top + c * ((i / 2u64).to_f32() + 0.5)
+        let d = mid.min(c)
+        if i == a.colour { dot(mut out, w, x, y, d * 0.98, pale) }
+        dot(mut out, w, x, y, d * 0.78, colour(i))
+    }
+    Screen.bar(out.view_of(), a.bar, a.ch)
+}

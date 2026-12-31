@@ -1,0 +1,40 @@
+namespace anima
+
+fn ink() -> bpx.Color { bpx.Color { r: 0u8, g: 0u8, b: 0u8 } }
+
+fn at(d: Doc, x: u64, y: u64) -> u8 { d.pixels[(y * d.w + x) * 4u64] }
+
+test "undo and redo restore a stroke across tiles" {
+    let d = blank(600u64, 300u64)
+    paint(mut d, 200.0, 200.0, 560.0, 280.0, 20.0, ink())
+    assert(commit(mut d))
+    assert(at(d, 200u64, 200u64) == 0u8 && at(d, 560u64, 280u64) == 0u8)
+    assert(undo(mut d))
+    for i in 0..d.pixels.len() {
+        assert(d.pixels[i] == 255u8)
+    }
+    assert(redo(mut d))
+    assert(at(d, 560u64, 280u64) == 0u8)
+    assert(!redo(mut d))
+}
+
+test "a stroke off the picture is not a step" {
+    let d = blank(100u64, 100u64)
+    paint(mut d, -500.0, -500.0, -400.0, -400.0, 10.0, ink())
+    assert(!commit(mut d))
+    assert(!undo(mut d))
+}
+
+test "clear can be undone, and a new edit drops redo" {
+    let d = blank(300u64, 100u64)
+    paint(mut d, 10.0, 10.0, 10.0, 10.0, 8.0, ink())
+    let _ = commit(mut d)
+    clear_all(mut d)
+    let _ = commit(mut d)
+    assert(at(d, 10u64, 10u64) == 255u8)
+    assert(undo(mut d))
+    assert(at(d, 10u64, 10u64) == 0u8)
+    paint(mut d, 290.0, 90.0, 290.0, 90.0, 8.0, ink())
+    let _ = commit(mut d)
+    assert(!redo(mut d))
+}

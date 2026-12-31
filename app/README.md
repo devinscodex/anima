@@ -1,0 +1,35 @@
+# Anima paint, version 0.1 (Windows)
+
+Pen painting on one opaque picture: pressure sets the line width, the pen's
+eraser end erases, undo and redo, mirror, zoom, pan, PNG in and out.
+
+## Use
+
+Run `anima.exe`, or `anima.exe picture.png`. Tool bar: brush, eraser, undo, redo,
+five sizes, twelve colours.
+
+| Keys | |
+|---|---|
+| B, E | brush, eraser |
+| [ , ] | smaller, larger |
+| Ctrl+Z, Ctrl+Y | undo, redo |
+| Ctrl+N, Ctrl+O, Ctrl+S | new, open, save |
+| + , -, 0, 1 | zoom in, out, fit window, actual size |
+| mouse wheel | zoom at the pointer |
+| Space+drag or middle drag | move the picture |
+| M | mirror the view |
+| S | steady lines |
+
+For pressure, turn on Windows Ink in the tablet driver.
+
+New pictures are 2048x1536; opened ones may be up to 4096x4096. Not there yet:
+layers, opacity, rotating the view, animation, TART, presentation.
+
+## Build
+
+    ./run.sh                             # tests (Linux)
+    ./run.sh /mnt/c/Users/<you>/anima    # tests, then anima.exe (from WSL)
+
+Needs [bpx](https://github.com/devinscodex/bpx) (Bloodpixel) at `~/projects/bpx`
+and Blood 0.0.27 on both sides. `doc.blood` is the picture and its history,
+`main.blood` the tools and files, `win.c` the window and input.

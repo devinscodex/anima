@@ -1,0 +1,153 @@
+namespace anima
+
+// The picture and its history. No platform code.
+
+const TILE: u64 = 256u64
+/// Undo memory kept before the oldest steps go.
+const HISTORY: u64 = 268435456u64
+
+/// Opaque RGBA, rows from the top.
+struct Doc {
+    w: u64
+    h: u64
+    pixels: Vec<u8>
+    undo: Vec<Step>
+    redo: Vec<Step>
+    /// Tiles already saved for the step being drawn.
+    saved: Vec<bool>
+    step: Step
+}
+
+/// The tiles one edit replaced.
+struct Step {
+    tiles: Vec<Tile>
+}
+
+struct Tile {
+    index: u64
+    pixels: Vec<u8>
+}
+
+fn blank(w: u64, h: u64) -> Doc {
+    of_pixels(w, h, std.Vec.filled(w * h * 4u64, 255u8))
+}
+
+fn of_pixels(w: u64, h: u64, move pixels: Vec<u8>) -> Doc {
+    let undo: Vec<Step> = Vec.new()
+    let redo: Vec<Step> = Vec.new()
+    let tiles: Vec<Tile> = Vec.new()
+    let across = (w + TILE - 1u64) / TILE
+    let down = (h + TILE - 1u64) / TILE
+    let saved: Vec<bool> = std.Vec.filled(across * down, false)
+    Doc { w, h, pixels, undo, redo, saved, step: Step { tiles } }
+}
+
+/// The part of `v` inside `0..limit`.
+fn clip(v: f32, limit: u64) -> u64 {
+    if v <= 0.0 { 0u64 } else { std.num.min(v.to_u64(), limit) }
+}
+
+/// Columns and rows of one tile, clipped to the picture.
+fn bounds(w: u64, h: u64, index: u64) -> (u64, u64, u64, u64) {
+    let across = (w + TILE - 1u64) / TILE
+    let x = index % across * TILE
+    let y = index / across * TILE
+    (x, y, std.num.min(TILE, w - x), std.num.min(TILE, h - y))
+}
+
+fn copy_tile(pixels: [u8], w: u64, h: u64, index: u64) -> Vec<u8> {
+    let (x, y, tw, th) = bounds(w, h, index)
+    let out: Vec<u8> = std.Vec.filled(tw * th * 4u64, 0u8)
+    for row in 0..th {
+        std.Vec.copy_from_slice(mut out, row * tw * 4u64, pixels, ((y + row) * w + x) * 4u64, tw * 4u64)
+    }
+    out
+}
+
+/// Save the tiles under an area before it is painted.
+fn touch(mut d: Doc, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let left = clip(x0, d.w)
+    let top = clip(y0, d.h)
+    let right = clip(x1 + 1.0, d.w)
+    let bottom = clip(y1 + 1.0, d.h)
+    if left >= right || top >= bottom { return }
+    let across = (d.w + TILE - 1u64) / TILE
+    for ty in top / TILE..(bottom - 1u64) / TILE + 1u64 {
+        for tx in left / TILE..(right - 1u64) / TILE + 1u64 {
+            let index = ty * across + tx
+            if d.saved[index] { continue }
+            d.saved[index] = true
+            let pixels = copy_tile(d.pixels.view_of(), d.w, d.h, index)
+            d.step.tiles.push(Tile { index, pixels })
+        }
+    }
+}
+
+/// One segment of a stroke, `width` wide with round ends.
+fn paint(mut d: Doc, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: bpx.Color) {
+    let pad = width / 2.0 + 2.0
+    touch(mut d, x0.min(x1) - pad, y0.min(y1) - pad, x0.max(x1) + pad, y0.max(y1) + pad)
+    bpx.line(mut d.pixels, d.w, x0, y0, x1, y1, width, ink)
+}
+
+fn clear_all(mut d: Doc) {
+    touch(mut d, 0.0, 0.0, d.w.to_f32(), d.h.to_f32())
+    for i in 0..d.pixels.len() {
+        d.pixels[i] = 255u8
+    }
+}
+
+/// End the current edit; returns whether it changed anything.
+fn commit(mut d: Doc) -> bool {
+    if d.step.tiles.len() == 0u64 { return false }
+    for i in 0..d.saved.len() {
+        d.saved[i] = false
+    }
+    let tiles: Vec<Tile> = Vec.new()
+    let done = std.mem.replace(mut d.step, Step { tiles })
+    d.undo.push(move done)
+    d.redo.clear()
+    while d.undo.len() > 1u64 && bytes(d.undo) > HISTORY {
+        let _ = (try d.undo.remove(0u64)).ok()
+    }
+    true
+}
+
+fn bytes(steps: Vec<Step>) -> u64 {
+    let n = 0u64
+    for i in 0..steps.len() {
+        for j in 0..steps[i].tiles.len() {
+            n += steps[i].tiles[j].pixels.len()
+        }
+    }
+    n
+}
+
+/// Exchange a step's tiles with the picture's, giving the step that reverses it.
+fn swap(mut d: Doc, step: Step) -> Step {
+    let tiles: Vec<Tile> = Vec.new()
+    for i in 0..step.tiles.len() {
+        let index = step.tiles[i].index
+        let now = copy_tile(d.pixels.view_of(), d.w, d.h, index)
+        let (x, y, tw, th) = bounds(d.w, d.h, index)
+        for row in 0..th {
+            std.Vec.copy_from_slice(mut d.pixels, ((y + row) * d.w + x) * 4u64, step.tiles[i].pixels.view_of(), row * tw * 4u64, tw * 4u64)
+        }
+        tiles.push(Tile { index, pixels: now })
+    }
+    Step { tiles }
+}
+
+fn undo(mut d: Doc) -> bool {
+    let .Some(step) = (try d.undo.pop()).ok() else { return false }
+    let back = swap(mut d, step)
+    d.redo.push(move back)
+    true
+}
+
+fn redo(mut d: Doc) -> bool {
+    let .Some(step) = (try d.redo.pop()).ok() else { return false }
+    let back = swap(mut d, step)
+    d.undo.push(move back)
+    true
+}
