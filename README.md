@@ -60,3 +60,5 @@ files). Restart Krita after editing.
 
     python3 -B tests/test_model.py          # the math; no Qt or Krita needed
     python3 -B tools/shots.py OUTDIR        # panel screenshots, offscreen; needs PyQt5 or PyQt6
+
+MIT license, see [LICENSE](LICENSE).
