@@ -1,0 +1,10 @@
+Package {
+    name: "tool"
+    version: "0.1.0"
+    entry: "tool.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "bpx", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
+    ]
+}

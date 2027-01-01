@@ -1,0 +1,84 @@
+namespace tool
+
+// Cells to pixels: the text an agent cannot see, as a picture it can.
+
+const CW: u64 = 8u64
+const CH: u64 = 16u64
+/// Largest rendered picture, in pixels.
+const MOST: u64 = 16777216u64
+
+/// xterm-256 colour `i`; 0 is the terminal's default ink.
+fn rgb(i: u8) -> (u8, u8, u8) {
+    let n = i.to_u64()
+    if n == 0u64 { return (204u8, 204u8, 204u8) }
+    if n < 16u64 {
+        let level = if n >= 8u64 { 255u64 } else { 170u64 }
+        if n == 7u64 { return (192u8, 192u8, 192u8) }
+        if n == 8u64 { return (128u8, 128u8, 128u8) }
+        let r = if n % 2u64 != 0u64 { level } else { 0u64 }
+        let g = if n / 2u64 % 2u64 != 0u64 { level } else { 0u64 }
+        let b = if n / 4u64 % 2u64 != 0u64 { level } else { 0u64 }
+        return (r.to_u8(), g.to_u8(), b.to_u8())
+    }
+    if n >= 232u64 {
+        let v = (8u64 + (n - 232u64) * 10u64).to_u8()
+        return (v, v, v)
+    }
+    let c = n - 16u64
+    (cube(c / 36u64), cube(c / 6u64 % 6u64), cube(c % 6u64))
+}
+
+fn cube(step: u64) -> u8 {
+    if step == 0u64 { 0u8 } else { (55u64 + step * 40u64).to_u8() }
+}
+
+/// The frames `first..last` side by side, wrapping, as one PNG.
+fn render(frames: Vec<Layer>, w: u64, h: u64, scale: u64) -> Vec<u8> fails { Problem } {
+    let count = frames.len()
+    let across = std.num.max(std.num.min(count, 640u64 / std.num.max(w, 1u64)), 1u64)
+    let down = (count + across - 1u64) / across
+    let gap = 1u64
+    let pw = (across * (w + gap) - gap) * CW * scale
+    let ph = (down * (h + gap) - gap) * CH * scale
+    if count == 0u64 || pw == 0u64 || ph == 0u64 || pw > 16384u64 || ph > 16384u64 || pw * ph > MOST {
+        fail Problem { text: "too large to render: ask for one frame or scale 1" }
+    }
+    let pixels: Vec<u8> = std.Vec.filled(pw * ph * 4u64, 255u8)
+    for i in 0..pw * ph {
+        pixels[i * 4u64] = 48u8
+        pixels[i * 4u64 + 1u64] = 48u8
+        pixels[i * 4u64 + 2u64] = 52u8
+    }
+    for f in 0..count {
+        let left = f % across * (w + gap) * CW * scale
+        let top = f / across * (h + gap) * CH * scale
+        for cy in 0..h {
+            for cx in 0..w {
+                let cell = cy * w + cx
+                let c = frames[f].cells[cell]
+                let (r, g, b) = rgb(frames[f].colors[cell])
+                let glyph = if c >= 32u8 && c <= 126u8 { c.to_u64() - 32u64 } else { 0u64 }
+                for y in 0..CH * scale {
+                    let bits = FONT[glyph * CH + y / scale].to_u64()
+                    let row = (top + cy * CH * scale + y) * pw + left + cx * CW * scale
+                    for x in 0..CW * scale {
+                        let on = bits / (128u64 >> (x / scale)) % 2u64 != 0u64
+                        let o = (row + x) * 4u64
+                        pixels[o] = if on { r } else { 14u8 }
+                        pixels[o + 1u64] = if on { g } else { 14u8 }
+                        pixels[o + 2u64] = if on { b } else { 16u8 }
+                    }
+                }
+            }
+        }
+    }
+    png(pw, ph, move pixels)?
+}
+
+fn png(w: u64, h: u64, move pixels: Vec<u8>) -> Vec<u8> fails { Problem } {
+    let picture = image.Image { w: w.to_u32(), h: h.to_u32(), pixels }
+    match (try image.png.encode(picture)).ok() {
+        .Some(data) => data,
+        .None => fail Problem { text: "could not make the PNG" },
+    }
+}

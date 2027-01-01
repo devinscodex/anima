@@ -1,0 +1,343 @@
+namespace tool
+
+// What Anima does for a caller. The command line and the MCP server both come
+// here, with their arguments as one JSON object.
+
+struct Problem { text: str }
+
+/// Text to show, and a picture when the action made one.
+struct Reply {
+    text: str
+    picture: Vec<u8>
+}
+
+fn say(move text: str) -> Reply { Reply { text, picture: Vec.new() } }
+
+fn string(args: std.json.Value, key: str) -> Option<str> {
+    let .Some(v) = (try args.get(key)).ok() else { return .None }
+    v.as_str()
+}
+
+fn integer(args: std.json.Value, key: str, other: u64) -> u64 {
+    let .Some(v) = (try args.get(key)).ok() else { return other }
+    v.as_u64().unwrap_or(other)
+}
+
+fn float(v: std.json.Value) -> f32 fails { Problem } {
+    match v.as_f64() {
+        .Some(n) => n.to_f32(),
+        .None => fail Problem { text: "expected a number" },
+    }
+}
+
+fn items(args: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = Vec.new()
+    let .Some(list) = (try args.get(key)).ok() else { return out }
+    let n = list.len()
+    for i in 0..n {
+        if (try list.at(i)).ok() is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+fn need(args: std.json.Value, key: str) -> str fails { Problem } {
+    match string(args, key) {
+        .Some(s) => s,
+        .None => fail Problem { text: "missing `$key`" },
+    }
+}
+
+fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    match (try std.sys.Fs.read(path)).ok() {
+        .Some(bytes) => bytes,
+        .None => fail Problem { text: "cannot read $path" },
+    }
+}
+
+fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Problem } {
+    if (try std.sys.Fs.write(path, bytes)).ok().is_none() {
+        fail Problem { text: "cannot write $path" }
+    }
+}
+
+fn report(name: str, errors: Vec<str>, warnings: Vec<str>, mut out: str) {
+    for i in 0..errors.len() {
+        let line = errors[i].clone()
+        out = "${out}${name}: error: $line\n"
+    }
+    for i in 0..std.num.min(warnings.len(), 8u64) {
+        let line = warnings[i].clone()
+        out = "${out}${name}: warning: $line\n"
+    }
+    let more = warnings.len() - std.num.min(warnings.len(), 8u64)
+    if more > 0u64 { out = "${out}${name}: $more more warnings\n" }
+}
+
+/// A .tart document that parsed without errors.
+fn load(path: str) -> Art needs { std.sys.Fs } fails { Problem } {
+    let bytes = read(path)?
+    let art = parse(bytes.view_of())
+    if art.errors.len() > 0u64 {
+        let first = art.errors[0u64].clone()
+        fail Problem { text: "$path: $first" }
+    }
+    art
+}
+
+/// A .map and its blocks as one picture of `w` x `h` cells.
+fn world(path: str) -> (Layer, u64, u64) needs { std.sys.Fs } fails { Problem } {
+    let bytes = read(path)?
+    let grid = parse_map(bytes.view_of())
+    if grid.errors.len() > 0u64 {
+        let first = grid.errors[0u64].clone()
+        fail Problem { text: "$path: $first" }
+    }
+    let w = grid.w * grid.block_w
+    let h = grid.h * grid.block_h
+    if w * h > 1048576u64 { fail Problem { text: "$path: the map is too large" } }
+    let out = empty_layer(w * h)
+    let blocks: Vec<Art> = Vec.new()
+    for i in 0..grid.blocks.len() {
+        let file = beside(path, grid.blocks[i].path.clone())
+        blocks.push(load(file)?)
+    }
+    for i in 0..grid.cells.len() {
+        let b = grid.cells[i]
+        if b == blocks.len() { continue }
+        put(mut out, w, h, blocks[b], 0u64, i % grid.w * grid.block_w, i / grid.w * grid.block_h)
+    }
+    (out, w, h)
+}
+
+/// The frames of a .tart or .map, with `sprites` placed on each.
+fn picture(args: std.json.Value) -> (Vec<Layer>, u64, u64) needs { std.sys.Fs } fails { Problem } {
+    let path = need(args, "path")?
+    let frames: Vec<Layer> = Vec.new()
+    let w = 0u64
+    let h = 0u64
+    let art_frames = 1u64
+    let sprites: Vec<Art> = Vec.new()
+    let at: Vec<u64> = Vec.new()
+    let placed = items(args, "sprites")
+    for i in 0..placed.len() {
+        let file = need(placed[i], "path")?
+        let sprite = load(file)?
+        art_frames = std.num.max(art_frames, sprite.frames.len())
+        sprites.push(move sprite)
+        at.push(integer(placed[i], "x", 0u64))
+        at.push(integer(placed[i], "y", 0u64))
+    }
+    if path.ends_with(".map") {
+        let (ground, gw, gh) = world(path)?
+        w = gw
+        h = gh
+        for f in 0..art_frames {
+            frames.push(Layer { cells: ground.cells.clone(), colors: ground.colors.clone() })
+        }
+    } else {
+        let art = load(path)?
+        w = art.w
+        h = art.h
+        art_frames = std.num.max(art_frames, art.frames.len())
+        for f in 0..art_frames {
+            frames.push(flatten(art, f % art.frames.len()))
+        }
+    }
+    for f in 0..frames.len() {
+        for i in 0..sprites.len() {
+            put(mut frames[f], w, h, sprites[i], f % sprites[i].frames.len(), at[i * 2u64], at[i * 2u64 + 1u64])
+        }
+    }
+    let one = integer(args, "frame", 0u64)
+    if one > 0u64 {
+        if one > frames.len() {
+            let n = frames.len()
+            fail Problem { text: "there are $n frames" }
+        }
+        let kept: Vec<Layer> = Vec.new()
+        kept.push(Layer { cells: frames[one - 1u64].cells.clone(), colors: frames[one - 1u64].colors.clone() })
+        return (kept, w, h)
+    }
+    (frames, w, h)
+}
+
+fn check(args: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem } {
+    let paths = items(args, "paths")
+    if paths.len() == 0u64 { fail Problem { text: "missing `paths`" } }
+    let out = ""
+    let bad = false
+    for i in 0..paths.len() {
+        let .Some(path) = paths[i].as_str() else { fail Problem { text: "`paths` are strings" } }
+        let bytes = read(path)?
+        if path.ends_with(".map") {
+            let grid = parse_map(bytes.view_of())
+            if grid.errors.len() == 0u64 {
+                let w = world(path)?
+                let (_, cw, ch) = w
+                out = "${out}${path}: ok, ${cw}x${ch} cells\n"
+            } else {
+                bad = true
+                report(path, grid.errors, Vec.new(), mut out)
+            }
+        } else {
+            let art = parse(bytes.view_of())
+            if art.errors.len() == 0u64 {
+                lint(mut art)
+                let w = art.w
+                let h = art.h
+                let n = art.frames.len()
+                let fps = art.fps
+                out = "${out}${path}: ok, ${w}x${h}, $n frame(s) at $fps fps\n"
+            } else {
+                bad = true
+            }
+            report(path, art.errors, art.warnings, mut out)
+        }
+    }
+    if bad { fail Problem { text: out } }
+    say(out)
+}
+
+fn show(args: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem } {
+    let (frames, w, h) = picture(args)?
+    let out: Vec<u8> = Vec.new()
+    for f in 0..frames.len() {
+        if f > 0u64 {
+            let mark = std.bytes.of_str("FRAME\n")
+            for i in 0..mark.len() {
+                out.push(mark.view_of()[i])
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                out.push(frames[f].cells[y * w + x])
+            }
+            out.push(10u8)
+        }
+        if out.len() > 100000u64 { fail Problem { text: "too large to show: ask for one frame" } }
+    }
+    say(text_of(move out))
+}
+
+fn render_to(args: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem } {
+    let (frames, w, h) = picture(args)?
+    let scale = std.num.max(std.num.min(integer(args, "scale", 2u64), 8u64), 1u64)
+    let data = render(frames, w, h, scale)?
+    let path = need(args, "path")?
+    let out = string(args, "out").unwrap_or("$path.png")
+    if !out.ends_with(".png") { fail Problem { text: "`out` must end in .png" } }
+    write(out, data.clone())?
+    let n = frames.len()
+    Reply { text: "wrote $out (${w}x${h} cells, $n frame(s))", picture: data }
+}
+
+/// Write a .tart or .map only when it reads back without errors.
+fn save(args: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem } {
+    let path = need(args, "path")?
+    let content = need(args, "content")?
+    let bytes = std.bytes.of_str(content)
+    let out = ""
+    if path.ends_with(".tart") {
+        let art = parse(bytes.view_of())
+        if art.errors.len() == 0u64 { lint(mut art) }
+        report(path, art.errors, art.warnings, mut out)
+        if art.errors.len() > 0u64 { fail Problem { text: "not saved\n$out" } }
+    } else if path.ends_with(".map") {
+        let grid = parse_map(bytes.view_of())
+        report(path, grid.errors, Vec.new(), mut out)
+        if grid.errors.len() > 0u64 { fail Problem { text: "not saved\n$out" } }
+    } else {
+        fail Problem { text: "save writes .tart and .map files only" }
+    }
+    let data: Vec<u8> = Vec.new()
+    for i in 0..bytes.len() {
+        data.push(bytes.view_of()[i])
+    }
+    write(path, data)?
+    say("saved $path\n$out")
+}
+
+fn colour_of(s: str) -> bpx.Color fails { Problem } {
+    let bytes = std.bytes.of_str(s)
+    let v = bytes.view_of()
+    if v.len() == 7u64 && v[0u64] == 35u8 {
+        let n: Vec<u8> = Vec.new()
+        for i in 1..7u64 {
+            match hex(v[i]) {
+                .Some(d) => n.push(d),
+                .None => break,
+            }
+        }
+        if n.len() == 6u64 {
+            return bpx.Color { r: n[0u64] * 16u8 + n[1u64], g: n[2u64] * 16u8 + n[3u64], b: n[4u64] * 16u8 + n[5u64] }
+        }
+    }
+    fail Problem { text: "colours are #rrggbb" }
+}
+
+/// Strokes on a new or existing picture, saved as PNG.
+fn paint(args: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem } {
+    let out = need(args, "out")?
+    if !out.ends_with(".png") { fail Problem { text: "`out` must end in .png" } }
+    let w = integer(args, "width", 512u64)
+    let h = integer(args, "height", 512u64)
+    let pixels: Vec<u8> = Vec.new()
+    if string(args, "base") is .Some(base) {
+        let bytes = read(base)?
+        let .Some(img) = (try image.decode(bytes.view_of(), image.Caps.default())).ok() else {
+            fail Problem { text: "$base is not a picture" }
+        }
+        w = img.w.to_u64()
+        h = img.h.to_u64()
+        pixels = img.pixels.clone()
+    }
+    if w == 0u64 || h == 0u64 || w > 4096u64 || h > 4096u64 { fail Problem { text: "sizes are 1..4096" } }
+    if pixels.len() == 0u64 {
+        let ground = colour_of(string(args, "background").unwrap_or("#ffffff"))?
+        pixels = std.Vec.filled(w * h * 4u64, 255u8)
+        for i in 0..w * h {
+            pixels[i * 4u64] = ground.r
+            pixels[i * 4u64 + 1u64] = ground.g
+            pixels[i * 4u64 + 2u64] = ground.b
+        }
+    }
+    let strokes = items(args, "strokes")
+    for s in 0..strokes.len() {
+        let points = items(strokes[s], "points")
+        let ink = colour_of(string(strokes[s], "color").unwrap_or("#14141c"))?
+        let width: f32 = 4.0
+        if (try strokes[s].get("width")).ok() is .Some(v) { width = float(v)?.max(0.5).min(1024.0) }
+        let px: f32 = 0.0
+        let py: f32 = 0.0
+        for p in 0..points.len() {
+            if points[p].len() != 2u64 { fail Problem { text: "a point is [x, y]" } }
+            let .Some(a) = (try points[p].at(0u64)).ok() else { fail Problem { text: "a point is [x, y]" } }
+            let .Some(b) = (try points[p].at(1u64)).ok() else { fail Problem { text: "a point is [x, y]" } }
+            let x = float(a)?
+            let y = float(b)?
+            if p == 0u64 {
+                px = x
+                py = y
+            }
+            if p > 0u64 || points.len() == 1u64 {
+                bpx.line(mut pixels, w, px, py, x, y, width, ink)
+            }
+            px = x
+            py = y
+        }
+    }
+    let data = png(w, h, move pixels)?
+    write(out, data.clone())?
+    let n = strokes.len()
+    Reply { text: "wrote $out (${w}x${h}, $n stroke(s))", picture: data }
+}
+
+fn act(name: str, args: std.json.Value) -> Reply needs { std.sys.Fs } fails { Problem } {
+    if name == "guide" { say(GUIDE.clone()) }
+    else if name == "check" { check(args)? }
+    else if name == "show" { show(args)? }
+    else if name == "render" { render_to(args)? }
+    else if name == "save" { save(args)? }
+    else if name == "paint" { paint(args)? }
+    else { fail Problem { text: "unknown action `$name`" } }
+}

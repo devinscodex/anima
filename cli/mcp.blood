@@ -1,0 +1,64 @@
+namespace tool
+
+// Model Context Protocol over stdio: one JSON-RPC message a line.
+
+const TOOLS: str = "[{\"name\":\"guide\",\"description\":\"Anima's character-art rules and the .tart/.map formats. Read before drawing.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"check\",\"description\":\"Check .tart and .map files: format errors and art warnings.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"paths\"]}},{\"name\":\"show\",\"description\":\"The text of a .tart or .map as composited. frame counts from 1.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"frame\":{\"type\":\"integer\"},\"sprites\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}}}},\"required\":[\"path\"]}},{\"name\":\"render\",\"description\":\"Draw a .tart or .map in colour as a PNG and return it, all frames side by side, with optional sprites placed at cell x,y.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"out\":{\"type\":\"string\"},\"scale\":{\"type\":\"integer\"},\"frame\":{\"type\":\"integer\"},\"sprites\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}}}}},\"required\":[\"path\"]}},{\"name\":\"save\",\"description\":\"Write a .tart or .map, only if it has no format errors.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}},{\"name\":\"paint\",\"description\":\"Paint strokes on a new picture or on base, save as PNG and return it. Strokes are {points:[[x,y],...], width, color:'#rrggbb'}.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"out\":{\"type\":\"string\"},\"base\":{\"type\":\"string\"},\"width\":{\"type\":\"integer\"},\"height\":{\"type\":\"integer\"},\"background\":{\"type\":\"string\"},\"strokes\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},\"required\":[\"out\",\"strokes\"]}}]"
+
+fn base64(data: [u8]) -> str {
+    let out: Vec<u8> = std.Vec.filled(std.enc.base64_encoded_len(data.len(), .Standard), 0u8)
+    let n = std.enc.base64_encode_into(data, .Standard, mut out)
+    out.truncate(n)
+    text_of(move out)
+}
+
+fn quoted(s: str) -> str { std.json.encode(s) }
+
+fn tool_result(reply: Reply, failed: bool) -> str {
+    let text = quoted(reply.text.clone())
+    let content = "{\"type\":\"text\",\"text\":$text}"
+    if reply.picture.len() > 0u64 && reply.picture.len() <= 1500000u64 {
+        let data = base64(reply.picture.view_of())
+        content = "$content,{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"$data\"}"
+    }
+    let flag = if failed { "true" } else { "false" }
+    "{\"content\":[$content],\"isError\":$flag}"
+}
+
+/// The response line for one request line; `.None` for notifications.
+fn handle(line: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(message) = (try std.json.Value.parse(line)).ok() else {
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}")
+    }
+    let .Some(id_value) = (try message.get("id")).ok() else { return .None }
+    let id = id_value.encode()
+    let method = string(message, "method").unwrap_or("")
+    let result = ""
+    if method == "initialize" {
+        let version = "2025-06-18"
+        if (try message.get("params")).ok() is .Some(params) {
+            if string(params, "protocolVersion") is .Some(v) { version = v }
+        }
+        let v = quoted(version)
+        result = "{\"protocolVersion\":$v,\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"anima\",\"version\":\"0.4.0\"}}"
+    } else if method == "tools/list" {
+        result = "{\"tools\":$TOOLS}"
+    } else if method == "ping" {
+        result = "{}"
+    } else if method == "tools/call" {
+        let .Some(params) = (try message.get("params")).ok() else {
+            return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32602,\"message\":\"missing params\"}}")
+        }
+        let name = string(params, "name").unwrap_or("")
+        let args = match (try params.get("arguments")).ok() {
+            .Some(v) => v,
+            .None => std.json.Value.Null,
+        }
+        result = match (try act(name, args)) {
+            .Ok(reply) => tool_result(reply, false),
+            .Err(problem) => tool_result(say(problem.text.clone()), true),
+        }
+    } else {
+        return .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}")
+    }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}")
+}

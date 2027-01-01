@@ -1,0 +1,47 @@
+namespace tool
+
+fn art(text: str) -> Art {
+    let bytes = std.bytes.of_str(text)
+    parse(bytes.view_of())
+}
+
+test "rows, colours, layers and frames are read" {
+    let a = art("3 2 12\nab \n  c\nCOLOR\n2e0000\n00004c\nLAYER\n  Z\n   \nFRAME\nx  \n   \n")
+    assert(a.errors.len() == 0u64 && a.frames.len() == 2u64 && a.fps == 12u64)
+    let first = flatten(a, 0u64)
+    assert(first.cells[0u64] == 97u8 && first.cells[2u64] == 90u8 && first.cells[5u64] == 99u8)
+    assert(first.colors[0u64] == 46u8 && first.colors[5u64] == 76u8)
+}
+
+test "what TART would drop silently is an error" {
+    assert(art("3 1\nabcd\n").errors.len() == 1u64)
+    assert(art("3 2\nabc\n").errors.len() == 1u64)
+    assert(art("3 1\nabc\nFRMAE\nabc\n").errors.len() == 1u64)
+    assert(art("3 1\na\tc\n").errors.len() == 1u64)
+    assert(art("nonsense\n").errors.len() == 1u64)
+}
+
+test "only blanks closed in by the drawing are holes" {
+    let a = art("5 5\n+---+\n|   |\n|   |\n+---+\n     \n")
+    let flat = flatten(a, 0u64)
+    assert(holes(flat, 5u64, 5u64) == 6u64)
+}
+
+test "a map names only its own blocks and fills its grid" {
+    let good = std.bytes.of_str("2 1 3 2\nBLOCKS 1\ng 1 g.tart\nGRID\ng .\n")
+    assert(parse_map(good.view_of()).errors.len() == 0u64)
+    let short = std.bytes.of_str("2 1 3 2\nBLOCKS 1\ng 1 g.tart\nGRID\ng\n")
+    assert(parse_map(short.view_of()).errors.len() == 1u64)
+    let unknown = std.bytes.of_str("1 1 3 2\nBLOCKS 1\ng 1 g.tart\nGRID\nz\n")
+    assert(parse_map(unknown.view_of()).errors.len() == 1u64)
+}
+
+test "a picture has one cell of 8x16 pixels per glyph" {
+    let frames: Vec<Layer> = Vec.new()
+    frames.push(flatten(art("2 1\n# \n"), 0u64))
+    let .Some(data) = (try render(frames, 2u64, 1u64, 1u64)).ok() else { assert(false)
+        return }
+    let .Some(picture) = (try image.decode(data.view_of(), image.Caps.default())).ok() else { assert(false)
+        return }
+    assert(picture.w == 16u32 && picture.h == 16u32)
+}

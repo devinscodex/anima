@@ -1,6 +1,7 @@
 # Anima
 
-Paint program for Windows: [`app/`](app/README.md). Below, a Krita plugin.
+Paint program for Windows: [`app/`](app/README.md). Command line and MCP server
+for agents: [`cli/`](cli/README.md). Below, a Krita plugin.
 
 ## Angle Reference
 

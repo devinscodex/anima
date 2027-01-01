@@ -1,0 +1,285 @@
+namespace tool
+
+// The .tart and .map text formats of TART, read strictly. Pure.
+// TART itself drops what it cannot read; here that is reported.
+
+const MAX_W: u64 = 512u64
+const MAX_H: u64 = 256u64
+const MAX_FRAMES: u64 = 128u64
+const MAX_LAYERS: u64 = 8u64
+
+/// `w * h` glyphs and xterm-256 colours; colour 0 is the default.
+struct Layer {
+    cells: Vec<u8>
+    colors: Vec<u8>
+}
+
+struct Frame {
+    layers: Vec<Layer>
+}
+
+struct Art {
+    w: u64
+    h: u64
+    fps: u64
+    frames: Vec<Frame>
+    /// Things TART would clip or silently drop.
+    errors: Vec<str>
+    warnings: Vec<str>
+}
+
+/// The lines of `text`, without their endings.
+fn lines(text: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = Vec.new()
+    let line: Vec<u8> = Vec.new()
+    for i in 0..text.len() {
+        if text[i] == 10u8 {
+            out.push(std.mem.replace(mut line, Vec.new()))
+        } else {
+            line.push(text[i])
+        }
+    }
+    if line.len() > 0u64 { out.push(move line) }
+    out
+}
+
+/// The blank-separated words of a line.
+fn words(line: [u8]) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let word: Vec<u8> = Vec.new()
+    for i in 0..line.len() + 1u64 {
+        let c = if i < line.len() { line[i] } else { 32u8 }
+        if c == 32u8 || c == 9u8 || c == 13u8 {
+            if word.len() > 0u64 {
+                let taken = std.mem.replace(mut word, Vec.new())
+                out.push(text_of(move taken))
+            }
+        } else {
+            word.push(c)
+        }
+    }
+    out
+}
+
+fn text_of(move bytes: Vec<u8>) -> str {
+    match (try std.bytes.Bytes.from_vec(move bytes).to_str()).ok() {
+        .Some(s) => s,
+        .None => "?",
+    }
+}
+
+fn number(s: str) -> Option<u64> { (try std.num.parse_u64(s)).ok() }
+
+fn hex(c: u8) -> Option<u8> {
+    if c >= 48u8 && c <= 57u8 { .Some(c - 48u8) }
+    else if c >= 97u8 && c <= 102u8 { .Some(c - 87u8) }
+    else if c >= 65u8 && c <= 70u8 { .Some(c - 55u8) }
+    else { .None }
+}
+
+fn empty_layer(size: u64) -> Layer {
+    Layer { cells: std.Vec.filled(size, 32u8), colors: std.Vec.filled(size, 0u8) }
+}
+
+fn one_layer(size: u64) -> Frame {
+    let layers: Vec<Layer> = Vec.new()
+    layers.push(empty_layer(size))
+    Frame { layers }
+}
+
+/// Read glyph rows starting at line `at`; returns the next line.
+fn rows(mut art: Art, mut layer: Layer, all: Vec<Vec<u8>>, at: u64) -> u64 {
+    for y in 0..art.h {
+        let n = at + y
+        let shown = n + 1u64
+        if n >= all.len() {
+            let want = art.h
+            art.errors.push("line $shown: the file ends inside a block of $want rows")
+            return all.len()
+        }
+        let len = all[n].len()
+        let w = art.w
+        if len > w { art.errors.push("line $shown: $len characters, $w fit; the rest is lost") }
+        if len < w { art.warnings.push("line $shown: $len characters of $w; TART pads it") }
+        for x in 0..std.num.min(len, w) {
+            let c = all[n][x]
+            if c < 32u8 || c > 126u8 {
+                let column = x + 1u64
+                art.errors.push("line $shown column $column: not printable ASCII (tab, CR or Unicode)")
+                break
+            }
+            layer.cells[y * w + x] = c
+        }
+    }
+    at + art.h
+}
+
+/// Read a COLOR block: `w * h` two-digit hex values, split by blanks or lines.
+fn colors(mut art: Art, mut layer: Layer, all: Vec<Vec<u8>>, at: u64) -> u64 {
+    let size = art.w * art.h
+    let got = 0u64
+    let n = at
+    while got < size && n < all.len() {
+        let shown = n + 1u64
+        let digits: Vec<u8> = Vec.new()
+        for i in 0..all[n].len() {
+            let c = all[n][i]
+            if c == 32u8 || c == 13u8 { continue }
+            match hex(c) {
+                .Some(v) => digits.push(v),
+                .None => {
+                    art.errors.push("line $shown: COLOR takes hex digits only")
+                    return n
+                },
+            }
+        }
+        if digits.len() % 2u64 != 0u64 {
+            art.errors.push("line $shown: COLOR needs two digits a cell")
+        } else if digits.len() != art.w * 2u64 {
+            let w = art.w
+            art.warnings.push("line $shown: COLOR row is not $w cells")
+        }
+        for i in 0..digits.len() / 2u64 {
+            if got < size {
+                layer.colors[got] = digits[i * 2u64] * 16u8 + digits[i * 2u64 + 1u64]
+                got += 1u64
+            }
+        }
+        n += 1u64
+    }
+    if got < size { art.errors.push("the COLOR block ends after $got of $size cells") }
+    n
+}
+
+fn parse(text: [u8]) -> Art {
+    let frames: Vec<Frame> = Vec.new()
+    let errors: Vec<str> = Vec.new()
+    let warnings: Vec<str> = Vec.new()
+    let art = Art { w: 0u64, h: 0u64, fps: 8u64, frames, errors, warnings }
+    let all = lines(text)
+    let head: Vec<str> = if all.len() > 0u64 { words(all[0u64].view_of()) } else { Vec.new() }
+    let w = if head.len() >= 2u64 { number(head[0u64]).unwrap_or(0u64) } else { 0u64 }
+    let h = if head.len() >= 2u64 { number(head[1u64]).unwrap_or(0u64) } else { 0u64 }
+    if w == 0u64 || h == 0u64 || w > MAX_W || h > MAX_H {
+        art.errors.push("line 1: expected `width height [fps]`, at most 512 256")
+        return art
+    }
+    art.w = w
+    art.h = h
+    if head.len() >= 3u64 {
+        let fps = number(head[2u64]).unwrap_or(0u64)
+        if fps >= 1u64 && fps <= 60u64 { art.fps = fps }
+        else { art.errors.push("line 1: fps is 1..60") }
+    }
+    let size = w * h
+    let frame = one_layer(size)
+    let at = rows(mut art, mut frame.layers[0u64], all, 1u64)
+    while at < all.len() {
+        let mark = words(all[at].view_of())
+        let shown = at + 1u64
+        at += 1u64
+        if mark.len() == 0u64 { continue }
+        if mark[0u64] == "COLOR" {
+            let top = frame.layers.len() - 1u64
+            at = colors(mut art, mut frame.layers[top], all, at)
+        } else if mark[0u64] == "LAYER" && frame.layers.len() < MAX_LAYERS {
+            let layer = empty_layer(size)
+            at = rows(mut art, mut layer, all, at)
+            frame.layers.push(move layer)
+        } else if mark[0u64] == "FRAME" && art.frames.len() + 1u64 < MAX_FRAMES {
+            let next = one_layer(size)
+            at = rows(mut art, mut next.layers[0u64], all, at)
+            let done = std.mem.replace(mut frame, move next)
+            art.frames.push(move done)
+        } else {
+            let seen = mark[0u64].clone()
+            art.errors.push("line $shown: `$seen` is not COLOR, LAYER or FRAME (or is over the limit); TART drops everything from here")
+            break
+        }
+    }
+    art.frames.push(move frame)
+    art
+}
+
+/// One frame with its layers flattened: the topmost non-blank glyph wins.
+fn flatten(art: Art, frame: u64) -> Layer {
+    let size = art.w * art.h
+    let out = empty_layer(size)
+    for l in 0..art.frames[frame].layers.len() {
+        for i in 0..size {
+            let c = art.frames[frame].layers[l].cells[i]
+            if c != 32u8 {
+                out.cells[i] = c
+                out.colors[i] = art.frames[frame].layers[l].colors[i]
+            }
+        }
+    }
+    out
+}
+
+/// Blank cells closed in by the drawing: see-through when composited.
+fn holes(layer: Layer, w: u64, h: u64) -> u64 {
+    let size = w * h
+    let open: Vec<bool> = std.Vec.filled(size, false)
+    let todo: Vec<u64> = Vec.new()
+    for i in 0..size {
+        let x = i % w
+        let y = i / w
+        if (x == 0u64 || y == 0u64 || x == w - 1u64 || y == h - 1u64) && layer.cells[i] == 32u8 {
+            open[i] = true
+            todo.push(i)
+        }
+    }
+    while todo.len() > 0u64 {
+        let .Some(i) = (try todo.pop()).ok() else { break }
+        let x = i % w
+        let y = i / w
+        let next: [u64; 4] = [
+            if x > 0u64 { i - 1u64 } else { i },
+            if x + 1u64 < w { i + 1u64 } else { i },
+            if y > 0u64 { i - w } else { i },
+            if y + 1u64 < h { i + w } else { i }
+        ]
+        for k in 0..4u64 {
+            let j = next[k]
+            if !open[j] && layer.cells[j] == 32u8 {
+                open[j] = true
+                todo.push(j)
+            }
+        }
+    }
+    let n = 0u64
+    for i in 0..size {
+        if layer.cells[i] == 32u8 && !open[i] { n += 1u64 }
+    }
+    n
+}
+
+/// The artist's lessons that a program can see.
+fn lint(mut art: Art) {
+    if art.frames.len() == 0u64 { return }
+    let seen: Vec<bool> = std.Vec.filled(256u64, false)
+    let accents = 0u64
+    let worst = 0u64
+    let drawn = false
+    for f in 0..art.frames.len() {
+        let flat = flatten(art, f)
+        for i in 0..flat.cells.len() {
+            if flat.cells[i] == 32u8 { continue }
+            drawn = true
+            let c = flat.colors[i].to_u64()
+            if c != 0u64 && !seen[c] {
+                seen[c] = true
+                accents += 1u64
+            }
+        }
+        worst = std.num.max(worst, holes(flat, art.w, art.h))
+    }
+    if !drawn { art.warnings.push("nothing is drawn") }
+    if worst > 0u64 {
+        art.warnings.push("$worst blank cells inside the figure show whatever is behind it when composited")
+    }
+    if accents > 2u64 {
+        art.warnings.push("$accents colours: one accent per subject reads best")
+    }
+}

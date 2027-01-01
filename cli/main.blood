@@ -1,0 +1,158 @@
+namespace tool
+
+// anima: character art and pictures from the command line, or as an MCP server.
+
+const USAGE: str = "usage: anima check FILE...\n       anima show FILE [--frame N] [--put FILE X Y]...\n       anima render FILE [-o OUT.png] [--scale N] [--frame N] [--put FILE X Y]...\n       anima save FILE            (content on standard input)\n       anima paint SPEC.json\n       anima guide\n       anima mcp\n"
+
+pub fn main() needs { std.os.Libc } {
+    provide { std.sys.Host } {
+        run()
+    }
+}
+
+fn emit(line: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str("$line\n")
+    let _ = (try std.sys.Stdio.write_out(bytes.view_of())).ok()
+}
+
+/// Read one chunk of standard input; false at its end.
+fn chunk(mut into: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+    match (try std.sys.Stdio.read_in(mut into)).ok() {
+        .Some(n) => n > 0u64,
+        .None => false,
+    }
+}
+
+fn serve() needs { std.sys.Stdio, std.sys.Fs } {
+    let pending: Vec<u8> = Vec.new()
+    while true {
+        let got = std.bytes.Bytes.new()
+        if !chunk(mut got) { break }
+        for i in 0..got.len() {
+            let c = got.view_of()[i]
+            if c != 10u8 {
+                pending.push(c)
+                if pending.len() > 8388608u64 { return }
+                continue
+            }
+            let line = text_of(std.mem.replace(mut pending, Vec.new()))
+            if line == "" { continue }
+            if handle(line) is .Some(answer) { emit(answer) }
+        }
+    }
+}
+
+fn everything() -> str needs { std.sys.Stdio } {
+    let all = std.bytes.Bytes.new()
+    while chunk(mut all) {}
+    let out: Vec<u8> = Vec.new()
+    for i in 0..all.len() {
+        out.push(all.view_of()[i])
+    }
+    text_of(move out)
+}
+
+/// The command line as the JSON object the actions take.
+fn arguments(command: str, args: Vec<str>) -> std.json.Value needs { std.sys.Stdio, std.sys.Fs } fails { Problem } {
+    if command == "paint" {
+        if args.len() != 2u64 { fail Problem { text: USAGE } }
+        let path = args[1u64].clone()
+        let text = text_of(read(path)?)
+        match (try std.json.Value.parse(text)).ok() {
+            .Some(v) => return v,
+            .None => fail Problem { text: "$path is not JSON" },
+        }
+    }
+    let fields: Vec<str> = Vec.new()
+    let files: Vec<str> = Vec.new()
+    let sprites: Vec<str> = Vec.new()
+    let i = 1u64
+    while i < args.len() {
+        let a = args[i].clone()
+        if (a == "-o" || a == "--scale" || a == "--frame") && i + 1u64 < args.len() {
+            let v = args[i + 1u64].clone()
+            if a == "-o" {
+                let q = quoted(v)
+                fields.push("\"out\":$q")
+            } else {
+                let key = if a == "--scale" { "scale" } else { "frame" }
+                let n = number(v).unwrap_or(0u64)
+                fields.push("\"$key\":$n")
+            }
+            i += 2u64
+        } else if a == "--put" && i + 3u64 < args.len() {
+            let path = quoted(args[i + 1u64].clone())
+            let x = number(args[i + 2u64].clone()).unwrap_or(0u64)
+            let y = number(args[i + 3u64].clone()).unwrap_or(0u64)
+            sprites.push("{\"path\":$path,\"x\":$x,\"y\":$y}")
+            i += 4u64
+        } else if a.starts_with("-") {
+            fail Problem { text: USAGE }
+        } else {
+            files.push(move a)
+            i += 1u64
+        }
+    }
+    if command == "check" {
+        let list = ""
+        for f in 0..files.len() {
+            let q = quoted(files[f].clone())
+            let comma = if f > 0u64 { "," } else { "" }
+            list = "$list$comma$q"
+        }
+        fields.push("\"paths\":[$list]")
+    } else if command != "guide" {
+        if files.len() != 1u64 { fail Problem { text: USAGE } }
+        let q = quoted(files[0u64].clone())
+        fields.push("\"path\":$q")
+    }
+    if command == "save" {
+        let q = quoted(everything())
+        fields.push("\"content\":$q")
+    }
+    if sprites.len() > 0u64 {
+        let list = ""
+        for s in 0..sprites.len() {
+            let one = sprites[s].clone()
+            let comma = if s > 0u64 { "," } else { "" }
+            list = "$list$comma$one"
+        }
+        fields.push("\"sprites\":[$list]")
+    }
+    let body = ""
+    for f in 0..fields.len() {
+        let one = fields[f].clone()
+        let comma = if f > 0u64 { "," } else { "" }
+        body = "$body$comma$one"
+    }
+    match (try std.json.Value.parse("{$body}")).ok() {
+        .Some(v) => v,
+        .None => fail Problem { text: USAGE },
+    }
+}
+
+fn once(command: str, args: Vec<str>) -> Reply needs { std.sys.Stdio, std.sys.Fs } fails { Problem } {
+    let value = arguments(command.clone(), args)?
+    act(command, value)?
+}
+
+fn run() needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let args = std.os.args()
+    let command = if args.len() > 0u64 { args[0u64].clone() } else { "" }
+    if command == "mcp" {
+        serve()
+        return
+    }
+    if command != "check" && command != "show" && command != "render" && command != "save"
+        && command != "paint" && command != "guide" {
+        std.sys.Stdio.eprintln(USAGE)
+        std.os.exit(2u8)
+    }
+    match (try once(command, args)) {
+        .Ok(reply) => emit(reply.text.clone()),
+        .Err(problem) => {
+            std.sys.Stdio.eprintln(problem.text.clone())
+            std.os.exit(1u8)
+        },
+    }
+}
