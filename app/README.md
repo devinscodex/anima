@@ -1,4 +1,4 @@
-# Anima paint, version 0.2 (Windows)
+# Anima paint, version 0.3 (Windows)
 
 Pen painting on one opaque picture: pressure sets the line width, the pen's
 eraser end erases, undo and redo, mirror, zoom, pan, PNG in and out.
@@ -21,6 +21,9 @@ five sizes, twelve colours.
 | S | steady lines |
 
 For pressure, turn on Windows Ink in the tablet driver.
+
+**Help > Pen test** shows what the tablet reports while you draw. Choose it again
+for a summary, also saved as `anima-pen-report.txt` in the folder Anima runs from.
 
 New pictures are 2048x1536; opened ones may be up to 4096x4096. Not there yet:
 layers, opacity, rotating the view, animation, TART, presentation.

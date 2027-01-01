@@ -23,6 +23,9 @@ const SOFT: u32 = 34u32
 const NORMAL: u32 = 35u32
 const FIRM: u32 = 36u32
 const STEADY: u32 = 37u32
+const PEN_TEST: u32 = 40u32
+
+const REPORT: str = "anima-pen-report.txt"
 
 const PNG: str = "PNG picture|*.png"
 
@@ -52,6 +55,8 @@ struct App {
     last_y: f32
     grab_x: f32
     grab_y: f32
+    testing: bool
+    seen: Tally
 }
 
 fn flag(on: bool) -> u32 { if on { 1u32 } else { 0u32 } }
@@ -95,7 +100,8 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
         v: app.View { zoom: 1.0, ox: 0.0, oy: 0.0, mirror: 0u32, left: 0u32, background: 5263440u32 },
         cw: 0u32, ch: 0u32,
         colour: 0u64, size: 12.0, erasing: false, curve: NORMAL, steady: false,
-        drawing: false, panning: false, last_x: 0.0, last_y: 0.0, grab_x: 0.0, grab_y: 0.0
+        drawing: false, panning: false, last_x: 0.0, last_y: 0.0, grab_x: 0.0, grab_y: 0.0,
+        testing: false, seen: tally()
     }
     measure(mut a)
     if bpx.arg(1u32) is .Some(path) {
@@ -110,6 +116,8 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
         app.Window.next(mut e)
         if e.kind == app.CLOSE {
             if may_discard(mut a) { break }
+        } else if e.kind == app.HOVER {
+            watch(mut a, e)
         } else if e.kind == app.MENU {
             if e.code == EXIT {
                 if may_discard(mut a) { break }
@@ -125,9 +133,11 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
         } else if e.kind == app.WHEEL {
             zoom_at(mut a, if e.wheel > 0.0 { 1.25 } else { 0.8 }, e.x, e.y)
         } else {
+            watch(mut a, e)
             pointer(mut a, e)
         }
     }
+    if a.testing { finish_test(mut a) }
 }
 
 fn menus() needs { app.Desktop } {
@@ -161,6 +171,8 @@ fn menus() needs { app.Desktop } {
     app.item(FIRM, "Firm pressure")
     app.separator()
     app.item(STEADY, "S&teady lines\tS")
+    app.submenu("&Help")
+    app.item(PEN_TEST, "&Pen test")
 }
 
 fn measure(mut a: App) needs { app.Window } {
@@ -249,6 +261,8 @@ fn command(mut a: App, id: u32) needs { app.Window, app.Desktop, bpx.System } {
         a.curve = id
     } else if id == STEADY {
         a.steady = !a.steady
+    } else if id == PEN_TEST {
+        if a.testing { finish_test(mut a) } else { start_test(mut a) }
     }
     marks(a)
     name(a)
@@ -263,12 +277,42 @@ fn marks(a: App) needs { app.Desktop } {
     app.check(NORMAL, a.curve == NORMAL)
     app.check(FIRM, a.curve == FIRM)
     app.check(STEADY, a.steady)
+    app.check(PEN_TEST, a.testing)
 }
 
 fn name(a: App) needs { app.Window } {
     let star = if a.changed { "* " } else { "" }
     let file = if a.path == "" { "untitled" } else { a.path }
     app.title("$star$file - Anima")
+}
+
+fn start_test(mut a: App) needs { app.Desktop } {
+    app.message("Draw on the picture: light then hard, tilt the pen, flip to the eraser end, press the side button.\n\nThen choose Help > Pen test again to get the report.")
+    a.seen = tally()
+    a.testing = true
+}
+
+fn finish_test(mut a: App) needs { app.Desktop } {
+    a.testing = false
+    let text = report(a.seen)
+    let bytes = std.bytes.of_str(text.clone())
+    let kept = if app.save_file(REPORT, bytes.view_of()) {
+        "Saved as $REPORT in Anima's folder. Please send that file back."
+    } else {
+        "The report could not be saved. Please send a photo of this box."
+    }
+    app.message("$text\n$kept")
+}
+
+/// Count a pen test sample and show it live in the title bar.
+fn watch(mut a: App, e: app.Event) needs { app.Window } {
+    if !a.testing || (e.kind != app.DOWN && e.kind != app.MOVE && e.kind != app.HOVER) { return }
+    note(mut a.seen, e)
+    let tool = if e.tool == app.PEN { "pen" } else if e.tool == app.ERASER { "eraser" } else if e.tool == app.TOUCH { "touch" } else { "mouse" }
+    let force = if e.has_pressure != 0u32 { percent(e.pressure) } else { 0u32 }
+    let x = e.tilt_x
+    let y = e.tilt_y
+    app.title("Pen test: $tool, pressure ${force}%, tilt $x $y - Anima")
 }
 
 /// Ask about unsaved work; true when it is safe to drop the picture.
