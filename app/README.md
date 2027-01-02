@@ -1,4 +1,4 @@
-# Anima paint, version 0.6 (Windows)
+# Anima paint, version 0.7 (Windows)
 
 Drawing and frame-by-frame animation with a pen: pressure sets the line width,
 the pen's eraser end erases. Up to 12 layers a frame and 96 frames, onion skin
@@ -9,6 +9,7 @@ the pen's eraser end erases. Up to 12 layers a frame and 96 frames, onion skin
 Run `anima.exe`, or `anima.exe picture.anima`. Left: brush, eraser, colour
 picker, move, undo, redo. Top: size, pressure, steady lines, mirror, zoom.
 Right: colour and layers. Bottom: frames.
+Point at a button to see its name.
 
 | Keys | |
 |---|---|
@@ -44,6 +45,6 @@ presentation.
 
 Needs [bpx](https://github.com/devinscodex/bloodpixel) (Bloodpixel) at `~/projects/bpx`
 and Blood 0.0.27 on both sides. `doc.blood` is the layers and history, `anim.blood` the frames, `file.blood` the
-`.anima` format, `ui.blood` and `panels.blood` the interface,
+`.anima` format, `ui.blood`, `icons.blood` and `panels.blood` the interface,
 `main.blood` the tools and files. The window, pen input, view, menu and dialogs
 are bpx's `app` package.

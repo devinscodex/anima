@@ -76,57 +76,23 @@ fn label_width(p: Panel, s: str) -> u64 { text_width(s, p.k >= 140u64) }
 
 fn line_height(p: Panel) -> u64 { if p.k >= 140u64 { BIG_H } else { SMALL_H } }
 
-/// A text button; gives the x after it.
-fn button(mut p: Panel, x: u64, y: u64, s: str, on: bool, id: u32) -> u64 {
-    let w = label_width(p, s.clone()) + px(p.k, 20u64)
-    let h = px(p.k, 28u64)
-    pill(mut p.art, x, y, w, h, px(p.k, 6u64), if on { accent_ink() } else { raised_ink() })
-    let ty = y + (h - std.num.min(h, line_height(p))) / 2u64
-    label(mut p, x + px(p.k, 10u64), ty, s, text_ink())
-    hot(mut p, x, y, w, h, id, 0u64)
-    x + w + px(p.k, 6u64)
-}
-
-/// A square tool button with an icon drawn by `tool_icon`.
-fn tool_button(mut p: Panel, x: u64, y: u64, on: bool, id: u32) {
-    let s = px(p.k, 40u64)
-    pill(mut p.art, x, y, s, s, px(p.k, 8u64), if on { accent_ink() } else { panel_ink() })
-    tool_icon(mut p.art, x.to_f32(), y.to_f32(), s.to_f32(), id)
+/// A square button with the icon of command `id`.
+fn icon_button(mut p: Panel, x: u64, y: u64, size: u64, on: bool, id: u32) {
+    let s = px(p.k, size)
+    let ground = if on { accent_ink() } else if size >= 40u64 { panel_ink() } else { raised_ink() }
+    pill(mut p.art, x, y, s, s, px(p.k, 7u64), ground)
+    icon(mut p.art, x.to_f32(), y.to_f32(), s.to_f32(), id, ground)
     hot(mut p, x, y, s, s, id, 0u64)
 }
 
-fn tool_icon(mut a: Art, x: f32, y: f32, s: f32, id: u32) {
-    let ink = text_ink()
-    let w = s * 0.08
-    if id == BRUSH {
-        stroke(mut a, x + s * 0.3, y + s * 0.7, x + s * 0.76, y + s * 0.24, w * 1.4, ink)
-        disc(mut a, x + s * 0.3, y + s * 0.7, s * 0.22, ink)
-    } else if id == ERASER {
-        stroke(mut a, x + s * 0.36, y + s * 0.62, x + s * 0.64, y + s * 0.34, s * 0.28, ink)
-        stroke(mut a, x + s * 0.25, y + s * 0.82, x + s * 0.75, y + s * 0.82, w, ink)
-    } else if id == PICK {
-        stroke(mut a, x + s * 0.24, y + s * 0.76, x + s * 0.6, y + s * 0.4, w * 1.2, ink)
-        stroke(mut a, x + s * 0.6, y + s * 0.4, x + s * 0.74, y + s * 0.26, s * 0.2, ink)
-        stroke(mut a, x + s * 0.48, y + s * 0.28, x + s * 0.72, y + s * 0.52, w, ink)
-    } else if id == HAND {
-        stroke(mut a, x + s * 0.5, y + s * 0.2, x + s * 0.5, y + s * 0.8, w, ink)
-        stroke(mut a, x + s * 0.2, y + s * 0.5, x + s * 0.8, y + s * 0.5, w, ink)
-        stroke(mut a, x + s * 0.4, y + s * 0.3, x + s * 0.5, y + s * 0.2, w, ink)
-        stroke(mut a, x + s * 0.6, y + s * 0.3, x + s * 0.5, y + s * 0.2, w, ink)
-        stroke(mut a, x + s * 0.4, y + s * 0.7, x + s * 0.5, y + s * 0.8, w, ink)
-        stroke(mut a, x + s * 0.6, y + s * 0.7, x + s * 0.5, y + s * 0.8, w, ink)
-        stroke(mut a, x + s * 0.3, y + s * 0.4, x + s * 0.2, y + s * 0.5, w, ink)
-        stroke(mut a, x + s * 0.3, y + s * 0.6, x + s * 0.2, y + s * 0.5, w, ink)
-        stroke(mut a, x + s * 0.7, y + s * 0.4, x + s * 0.8, y + s * 0.5, w, ink)
-        stroke(mut a, x + s * 0.7, y + s * 0.6, x + s * 0.8, y + s * 0.5, w, ink)
-    } else if id == UNDO || id == REDO {
-        let side: f32 = if id == UNDO { -1.0 } else { 1.0 }
-        let mid = x + s * 0.5
-        let tip = mid + side * s * 0.28
-        stroke(mut a, mid - s * 0.28, y + s * 0.5, mid + s * 0.28, y + s * 0.5, w, ink)
-        stroke(mut a, tip, y + s * 0.5, tip - side * s * 0.18, y + s * 0.32, w, ink)
-        stroke(mut a, tip, y + s * 0.5, tip - side * s * 0.18, y + s * 0.68, w, ink)
-    }
+/// An options-row button; gives the x after it.
+fn button(mut p: Panel, x: u64, y: u64, on: bool, id: u32) -> u64 {
+    icon_button(mut p, x, y, 30u64, on, id)
+    x + px(p.k, 34u64)
+}
+
+fn tool_button(mut p: Panel, x: u64, y: u64, on: bool, id: u32) {
+    icon_button(mut p, x, y, 40u64, on, id)
 }
 
 fn top_bar(a: App) -> Panel {
@@ -150,19 +116,21 @@ fn top_bar(a: App) -> Panel {
     x += px(p.k, 70u64)
     label(mut p, x, ty, "Pressure", dim_ink())
     x += px(p.k, 68u64)
-    x = button(mut p, x, y, "Soft", a.curve == SOFT, SOFT)
-    x = button(mut p, x, y, "Normal", a.curve == NORMAL, NORMAL)
-    x = button(mut p, x, y, "Firm", a.curve == FIRM, FIRM)
+    x = button(mut p, x, y, a.curve == SOFT, SOFT)
+    x = button(mut p, x, y, a.curve == NORMAL, NORMAL)
+    x = button(mut p, x, y, a.curve == FIRM, FIRM)
     x += px(p.k, 14u64)
-    x = button(mut p, x, y, "Steady", a.steady, STEADY)
-    x = button(mut p, x, y, "Mirror", a.v.mirror != 0u32, MIRROR)
+    x = button(mut p, x, y, a.steady, STEADY)
+    x = button(mut p, x, y, a.v.mirror != 0u32, MIRROR)
     x += px(p.k, 14u64)
-    x = button(mut p, x, y, "-", false, ZOOM_OUT)
+    x = button(mut p, x, y, false, ZOOM_OUT)
     let zoom = (a.v.zoom * 100.0 + 0.5).to_u32()
     label(mut p, x + px(p.k, 4u64), ty, "$zoom%", text_ink())
     x += px(p.k, 56u64)
-    x = button(mut p, x, y, "+", false, ZOOM_IN)
-    let _ = button(mut p, x, y, "Fit", false, FIT)
+    x = button(mut p, x, y, false, ZOOM_IN)
+    x = button(mut p, x, y, false, FIT)
+    // The name of the button under the pointer.
+    label(mut p, x + px(p.k, 16u64), ty, tip(a.over), dim_ink())
     let bottom = p.art.h - 1u64
     let across = p.art.w
     block(mut p.art, 0u64, bottom, across, 1u64, edge_ink())
@@ -231,11 +199,11 @@ fn right_dock(a: App, high: u64) -> Panel {
     label(mut p, x, y + px(p.k, 14u64), "Layers", dim_ink())
     let by = y + px(p.k, 36u64)
     let bx = x
-    bx = button(mut p, bx, by, "+", false, LAYER_NEW)
-    bx = button(mut p, bx, by, "-", false, LAYER_DELETE)
-    bx = button(mut p, bx, by, "Up", false, LAYER_UP)
-    bx = button(mut p, bx, by, "Down", false, LAYER_DOWN)
-    let _ = button(mut p, bx, by, "Merge", false, LAYER_MERGE)
+    bx = button(mut p, bx, by, false, LAYER_NEW)
+    bx = button(mut p, bx, by, false, LAYER_DELETE)
+    bx = button(mut p, bx, by, false, LAYER_UP)
+    bx = button(mut p, bx, by, false, LAYER_DOWN)
+    let _ = button(mut p, bx, by, false, LAYER_MERGE)
     let row_h = px(p.k, 48u64)
     let top = by + px(p.k, 36u64)
     if high <= top + row_h { return p }
@@ -297,24 +265,29 @@ fn timeline(a: App, frame: u64) -> Panel {
     block(mut p.art, 0u64, 0u64, across, 1u64, edge_ink())
     let y = px(p.k, 8u64)
     let ty = y + px(p.k, 5u64)
-    let x = button(mut p, px(p.k, 10u64), y, if a.playing { "Stop" } else { "Play" }, a.playing, PLAY)
-    x = button(mut p, x, y, "<", false, FRAME_PREV)
-    x = button(mut p, x, y, ">", false, FRAME_NEXT)
+    let x = button(mut p, px(p.k, 10u64), y, a.playing, PLAY)
+    if a.playing {
+        // The same button stops.
+        pill(mut p.art, px(p.k, 10u64), y, px(p.k, 30u64), px(p.k, 30u64), px(p.k, 7u64), accent_ink())
+        pill(mut p.art, px(p.k, 19u64), y + px(p.k, 9u64), px(p.k, 12u64), px(p.k, 12u64), px(p.k, 2u64), text_ink())
+    }
+    x = button(mut p, x, y, false, FRAME_PREV)
+    x = button(mut p, x, y, false, FRAME_NEXT)
     let number = frame + 1u64
     let count = a.film.frames.len()
     label(mut p, x + px(p.k, 8u64), ty, "Frame $number / $count", text_ink())
     x += px(p.k, 130u64)
-    x = button(mut p, x, y, "+ Frame", false, FRAME_ADD)
-    x = button(mut p, x, y, "Duplicate", false, FRAME_COPY)
-    x = button(mut p, x, y, "Delete", false, FRAME_DELETE)
+    x = button(mut p, x, y, false, FRAME_ADD)
+    x = button(mut p, x, y, false, FRAME_COPY)
+    x = button(mut p, x, y, false, FRAME_DELETE)
     x += px(p.k, 14u64)
-    x = button(mut p, x, y, "Onion skin", a.skin, ONION)
+    x = button(mut p, x, y, a.skin, ONION)
     x += px(p.k, 14u64)
-    x = button(mut p, x, y, "-", false, FPS_DOWN)
+    x = button(mut p, x, y, false, FPS_DOWN)
     let fps = a.film.fps
     label(mut p, x + px(p.k, 4u64), ty, "$fps fps", text_ink())
     x += px(p.k, 60u64)
-    let _ = button(mut p, x, y, "+", false, FPS_UP)
+    let _ = button(mut p, x, y, false, FPS_UP)
     let cw = px(p.k, 84u64)
     let room = std.num.max((across - px(p.k, 20u64)) / cw, 1u64)
     let skip = if frame >= room { frame - room + 1u64 } else { 0u64 }

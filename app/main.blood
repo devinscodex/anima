@@ -82,6 +82,8 @@ struct App {
     shown: u64
     shrink: u64
     reel: Vec<Vec<u8>>
+    /// The button under the pointer, 0 for none.
+    over: u32
     /// The widget being dragged, 0 for none.
     grab: u32
     top_hot: Vec<Hot>
@@ -116,6 +118,7 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
     if !app.open("Anima", 1280u32, 900u32, app.MAXIMIZED) { return }
     app.Window.cursor(app.CROSS)
     menus()
+    app.Window.menu_colors(0x313134u32, 0x48484Eu32, 0xDEDEE2u32)
     let doc = blank(WIDE, HIGH)
     let film = film_of(doc)
     let reel: Vec<Vec<u8>> = Vec.new()
@@ -128,7 +131,7 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
         v: app.View { zoom: 1.0, ox: 0.0, oy: 0.0, mirror: 0u32, left: 0u32, background: 4737099u32 },
         cw: 0u32, ch: 0u32, k: 100u64,
         ink: preset_colour(0u64), hue: 240.0, sat: 0.17, val: 0.09,
-        size: 12.0, tool: BRUSH, skin: true, playing: false, shown: 0u64, shrink: 1u64, reel, grab: 0u32,
+        size: 12.0, tool: BRUSH, skin: true, playing: false, shown: 0u64, shrink: 1u64, reel, grab: 0u32, over: 0u32,
         top_hot, left_hot, right_hot, time_hot,
         curve: NORMAL, steady: false,
         drawing: false, panning: false, last_x: 0.0, last_y: 0.0, grab_x: 0.0, grab_y: 0.0,
@@ -152,6 +155,7 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
             tick(mut a)
         } else if e.kind == app.HOVER {
             watch(mut a, e)
+            hover(mut a, e.x, e.y)
         } else if e.kind == app.MENU {
             if e.code == EXIT {
                 if may_discard(mut a) { break }
@@ -694,6 +698,20 @@ fn set_ink(mut a: App, ink: bpx.Color) {
     if s > 0.0 { a.hue = h }
     a.sat = s
     a.val = v
+}
+
+fn hover(mut a: App, x: f32, y: f32) needs { app.Window } {
+    let over = if in_canvas(a, x, y) {
+        0u32
+    } else if under(a, x, y) is .Some(h) {
+        h.id
+    } else {
+        0u32
+    }
+    if over != a.over {
+        a.over = over
+        draw_top(mut a)
+    }
 }
 
 /// Follow a drag on the size slider or the colour picker.

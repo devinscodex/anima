@@ -1,0 +1,243 @@
+namespace anima
+
+// Button icons and their names. `line` takes hundredths of the button.
+
+fn line(mut a: Art, x: f32, y: f32, s: f32, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: bpx.Color) {
+    let u = s / 100.0
+    stroke(mut a, x + x0 * u, y + y0 * u, x + x1 * u, y + y1 * u, width * u, ink)
+}
+
+fn ring(mut a: Art, x: f32, y: f32, r: f32, width: f32, ink: bpx.Color) {
+    let last_x = x + r
+    let last_y = y
+    // Sixteen chords, turning a unit vector by 22.5 degrees each time.
+    let c: f32 = 1.0
+    let q: f32 = 0.0
+    for _ in 0..16u64 {
+        let turned = c * 0.92388 - q * 0.38268
+        q = c * 0.38268 + q * 0.92388
+        c = turned
+        stroke(mut a, last_x, last_y, x + r * c, y + r * q, width, ink)
+        last_x = x + r * c
+        last_y = y + r * q
+    }
+}
+
+/// `ground` is the button's colour, for the insides of shapes.
+fn icon(mut a: Art, x: f32, y: f32, s: f32, id: u32, ground: bpx.Color) {
+    let ink = text_ink()
+    let w = s * 0.08
+    let thin = 5.0f32
+    if id == BRUSH {
+        stroke(mut a, x + s * 0.3, y + s * 0.7, x + s * 0.76, y + s * 0.24, w * 1.4, ink)
+        disc(mut a, x + s * 0.3, y + s * 0.7, s * 0.22, ink)
+    } else if id == ERASER {
+        stroke(mut a, x + s * 0.36, y + s * 0.62, x + s * 0.64, y + s * 0.34, s * 0.28, ink)
+        stroke(mut a, x + s * 0.25, y + s * 0.82, x + s * 0.75, y + s * 0.82, w, ink)
+    } else if id == PICK {
+        stroke(mut a, x + s * 0.24, y + s * 0.76, x + s * 0.6, y + s * 0.4, w * 1.2, ink)
+        stroke(mut a, x + s * 0.6, y + s * 0.4, x + s * 0.74, y + s * 0.26, s * 0.2, ink)
+        stroke(mut a, x + s * 0.48, y + s * 0.28, x + s * 0.72, y + s * 0.52, w, ink)
+    } else if id == HAND {
+        stroke(mut a, x + s * 0.5, y + s * 0.2, x + s * 0.5, y + s * 0.8, w, ink)
+        stroke(mut a, x + s * 0.2, y + s * 0.5, x + s * 0.8, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.4, y + s * 0.3, x + s * 0.5, y + s * 0.2, w, ink)
+        stroke(mut a, x + s * 0.6, y + s * 0.3, x + s * 0.5, y + s * 0.2, w, ink)
+        stroke(mut a, x + s * 0.4, y + s * 0.7, x + s * 0.5, y + s * 0.8, w, ink)
+        stroke(mut a, x + s * 0.6, y + s * 0.7, x + s * 0.5, y + s * 0.8, w, ink)
+        stroke(mut a, x + s * 0.3, y + s * 0.4, x + s * 0.2, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.3, y + s * 0.6, x + s * 0.2, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.7, y + s * 0.4, x + s * 0.8, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.7, y + s * 0.6, x + s * 0.8, y + s * 0.5, w, ink)
+    } else if id == UNDO || id == REDO {
+        let side: f32 = if id == UNDO { -1.0 } else { 1.0 }
+        let mid = x + s * 0.5
+        let tip = mid + side * s * 0.28
+        stroke(mut a, mid - s * 0.28, y + s * 0.5, mid + s * 0.28, y + s * 0.5, w, ink)
+        stroke(mut a, tip, y + s * 0.5, tip - side * s * 0.18, y + s * 0.32, w, ink)
+        stroke(mut a, tip, y + s * 0.5, tip - side * s * 0.18, y + s * 0.68, w, ink)
+    } else if id == SOFT {
+        line(mut a, x, y, s, 18.0, 78.0, 26.0, 56.0, 8.0, ink)
+        line(mut a, x, y, s, 26.0, 56.0, 40.0, 40.0, 8.0, ink)
+        line(mut a, x, y, s, 40.0, 40.0, 58.0, 29.0, 8.0, ink)
+        line(mut a, x, y, s, 58.0, 29.0, 82.0, 22.0, 8.0, ink)
+    } else if id == NORMAL {
+        line(mut a, x, y, s, 18.0, 78.0, 82.0, 22.0, 8.0, ink)
+    } else if id == FIRM {
+        line(mut a, x, y, s, 18.0, 78.0, 42.0, 71.0, 8.0, ink)
+        line(mut a, x, y, s, 42.0, 71.0, 60.0, 60.0, 8.0, ink)
+        line(mut a, x, y, s, 60.0, 60.0, 74.0, 44.0, 8.0, ink)
+        line(mut a, x, y, s, 74.0, 44.0, 82.0, 22.0, 8.0, ink)
+    } else if id == STEADY {
+        line(mut a, x, y, s, 16.0, 36.0, 26.0, 26.0, thin, ink)
+        line(mut a, x, y, s, 26.0, 26.0, 36.0, 40.0, thin, ink)
+        line(mut a, x, y, s, 36.0, 40.0, 46.0, 28.0, thin, ink)
+        line(mut a, x, y, s, 46.0, 28.0, 56.0, 38.0, thin, ink)
+        line(mut a, x, y, s, 56.0, 38.0, 66.0, 26.0, thin, ink)
+        line(mut a, x, y, s, 66.0, 26.0, 76.0, 38.0, thin, ink)
+        line(mut a, x, y, s, 76.0, 38.0, 84.0, 30.0, thin, ink)
+        line(mut a, x, y, s, 16.0, 68.0, 84.0, 68.0, 8.0, ink)
+    } else if id == MIRROR {
+        line(mut a, x, y, s, 50.0, 16.0, 50.0, 84.0, thin, ink)
+        line(mut a, x, y, s, 38.0, 30.0, 16.0, 70.0, 8.0, ink)
+        line(mut a, x, y, s, 16.0, 70.0, 38.0, 70.0, 8.0, ink)
+        line(mut a, x, y, s, 38.0, 70.0, 38.0, 30.0, 8.0, ink)
+        line(mut a, x, y, s, 62.0, 30.0, 84.0, 70.0, thin, ink)
+        line(mut a, x, y, s, 84.0, 70.0, 62.0, 70.0, thin, ink)
+        line(mut a, x, y, s, 62.0, 70.0, 62.0, 30.0, thin, ink)
+    } else if id == ZOOM_OUT {
+        line(mut a, x, y, s, 43.0, 43.0, 43.0, 43.0, 54.0, ink)
+        line(mut a, x, y, s, 43.0, 43.0, 43.0, 43.0, 38.0, ground)
+        line(mut a, x, y, s, 60.0, 60.0, 80.0, 80.0, 11.0, ink)
+        line(mut a, x, y, s, 34.0, 43.0, 52.0, 43.0, 8.0, ink)
+    } else if id == ZOOM_IN {
+        line(mut a, x, y, s, 43.0, 43.0, 43.0, 43.0, 54.0, ink)
+        line(mut a, x, y, s, 43.0, 43.0, 43.0, 43.0, 38.0, ground)
+        line(mut a, x, y, s, 60.0, 60.0, 80.0, 80.0, 11.0, ink)
+        line(mut a, x, y, s, 34.0, 43.0, 52.0, 43.0, 8.0, ink)
+        line(mut a, x, y, s, 43.0, 34.0, 43.0, 52.0, 8.0, ink)
+    } else if id == FIT {
+        line(mut a, x, y, s, 20.0, 36.0, 20.0, 20.0, 8.0, ink)
+        line(mut a, x, y, s, 20.0, 20.0, 36.0, 20.0, 8.0, ink)
+        line(mut a, x, y, s, 64.0, 20.0, 80.0, 20.0, 8.0, ink)
+        line(mut a, x, y, s, 80.0, 20.0, 80.0, 36.0, 8.0, ink)
+        line(mut a, x, y, s, 80.0, 64.0, 80.0, 80.0, 8.0, ink)
+        line(mut a, x, y, s, 80.0, 80.0, 64.0, 80.0, 8.0, ink)
+        line(mut a, x, y, s, 36.0, 80.0, 20.0, 80.0, 8.0, ink)
+        line(mut a, x, y, s, 20.0, 80.0, 20.0, 64.0, 8.0, ink)
+    } else if id == LAYER_NEW {
+        line(mut a, x, y, s, 25.0, 50.0, 75.0, 50.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 25.0, 50.0, 75.0, 8.0, ink)
+    } else if id == LAYER_DELETE || id == FRAME_DELETE {
+        line(mut a, x, y, s, 22.0, 30.0, 78.0, 30.0, 8.0, ink)
+        line(mut a, x, y, s, 30.0, 32.0, 34.0, 80.0, 8.0, ink)
+        line(mut a, x, y, s, 34.0, 80.0, 66.0, 80.0, 8.0, ink)
+        line(mut a, x, y, s, 66.0, 80.0, 70.0, 32.0, 8.0, ink)
+        line(mut a, x, y, s, 40.0, 28.0, 42.0, 18.0, 8.0, ink)
+        line(mut a, x, y, s, 42.0, 18.0, 58.0, 18.0, 8.0, ink)
+        line(mut a, x, y, s, 58.0, 18.0, 60.0, 28.0, 8.0, ink)
+        line(mut a, x, y, s, 44.0, 44.0, 45.0, 68.0, thin, ink)
+        line(mut a, x, y, s, 56.0, 44.0, 55.0, 68.0, thin, ink)
+    } else if id == LAYER_UP {
+        line(mut a, x, y, s, 30.0, 45.0, 50.0, 25.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 25.0, 70.0, 45.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 27.0, 50.0, 76.0, 8.0, ink)
+    } else if id == LAYER_DOWN {
+        line(mut a, x, y, s, 30.0, 55.0, 50.0, 75.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 75.0, 70.0, 55.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 24.0, 50.0, 73.0, 8.0, ink)
+    } else if id == LAYER_MERGE {
+        line(mut a, x, y, s, 22.0, 80.0, 78.0, 80.0, 8.0, ink)
+        line(mut a, x, y, s, 34.0, 42.0, 50.0, 60.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 60.0, 66.0, 42.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 18.0, 50.0, 58.0, 8.0, ink)
+    } else if id == PLAY {
+        line(mut a, x, y, s, 36.0, 24.0, 41.0, 24.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 28.0, 46.0, 28.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 32.0, 51.0, 32.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 36.0, 56.0, 36.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 40.0, 61.0, 40.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 44.0, 66.0, 44.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 48.0, 71.0, 48.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 52.0, 71.0, 52.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 56.0, 66.0, 56.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 60.0, 61.0, 60.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 64.0, 56.0, 64.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 68.0, 51.0, 68.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 72.0, 46.0, 72.0, 7.0, ink)
+        line(mut a, x, y, s, 36.0, 76.0, 41.0, 76.0, 7.0, ink)
+    } else if id == FRAME_PREV {
+        line(mut a, x, y, s, 60.0, 26.0, 36.0, 50.0, 8.0, ink)
+        line(mut a, x, y, s, 36.0, 50.0, 60.0, 74.0, 8.0, ink)
+    } else if id == FRAME_NEXT {
+        line(mut a, x, y, s, 40.0, 26.0, 64.0, 50.0, 8.0, ink)
+        line(mut a, x, y, s, 64.0, 50.0, 40.0, 74.0, 8.0, ink)
+    } else if id == FRAME_ADD {
+        line(mut a, x, y, s, 18.0, 24.0, 62.0, 24.0, thin, ink)
+        line(mut a, x, y, s, 62.0, 24.0, 62.0, 40.0, thin, ink)
+        line(mut a, x, y, s, 18.0, 24.0, 18.0, 76.0, thin, ink)
+        line(mut a, x, y, s, 18.0, 76.0, 44.0, 76.0, thin, ink)
+        line(mut a, x, y, s, 68.0, 50.0, 68.0, 86.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 68.0, 86.0, 68.0, 8.0, ink)
+    } else if id == FRAME_COPY {
+        line(mut a, x, y, s, 18.0, 18.0, 60.0, 18.0, thin, ink)
+        line(mut a, x, y, s, 60.0, 18.0, 60.0, 32.0, thin, ink)
+        line(mut a, x, y, s, 18.0, 18.0, 18.0, 60.0, thin, ink)
+        line(mut a, x, y, s, 18.0, 60.0, 32.0, 60.0, thin, ink)
+        line(mut a, x, y, s, 36.0, 36.0, 82.0, 36.0, 8.0, ink)
+        line(mut a, x, y, s, 82.0, 36.0, 82.0, 82.0, 8.0, ink)
+        line(mut a, x, y, s, 82.0, 82.0, 36.0, 82.0, 8.0, ink)
+        line(mut a, x, y, s, 36.0, 82.0, 36.0, 36.0, 8.0, ink)
+    } else if id == ONION {
+        ring(mut a, x + s * 0.38, y + s * 0.5, s * 0.22, s * 0.07, ink)
+        ring(mut a, x + s * 0.62, y + s * 0.5, s * 0.22, s * 0.07, ink)
+    } else if id == FPS_DOWN {
+        line(mut a, x, y, s, 28.0, 50.0, 72.0, 50.0, 8.0, ink)
+    } else if id == FPS_UP {
+        line(mut a, x, y, s, 28.0, 50.0, 72.0, 50.0, 8.0, ink)
+        line(mut a, x, y, s, 50.0, 28.0, 50.0, 72.0, 8.0, ink)
+    }
+}
+
+/// The name shown while the pointer is over a button; "" for none.
+fn tip(id: u32) -> str {
+    if id == BRUSH {
+        "Brush (B)"
+    } else if id == ERASER {
+        "Eraser (E)"
+    } else if id == PICK {
+        "Pick colour (I)"
+    } else if id == HAND {
+        "Move picture"
+    } else if id == UNDO {
+        "Undo (Ctrl+Z)"
+    } else if id == REDO {
+        "Redo (Ctrl+Y)"
+    } else if id == SOFT {
+        "Soft pressure"
+    } else if id == NORMAL {
+        "Normal pressure"
+    } else if id == FIRM {
+        "Firm pressure"
+    } else if id == STEADY {
+        "Steady lines (S)"
+    } else if id == MIRROR {
+        "Mirror view (M)"
+    } else if id == ZOOM_OUT {
+        "Zoom out (-)"
+    } else if id == ZOOM_IN {
+        "Zoom in (+)"
+    } else if id == FIT {
+        "Fit window (0)"
+    } else if id == LAYER_NEW {
+        "New layer (N)"
+    } else if id == LAYER_DELETE {
+        "Delete layer"
+    } else if id == LAYER_UP {
+        "Move layer up"
+    } else if id == LAYER_DOWN {
+        "Move layer down"
+    } else if id == LAYER_MERGE {
+        "Merge down (Ctrl+E)"
+    } else if id == PLAY {
+        "Play or stop (Enter)"
+    } else if id == FRAME_PREV {
+        "Previous frame (,)"
+    } else if id == FRAME_NEXT {
+        "Next frame (.)"
+    } else if id == FRAME_ADD {
+        "New frame (A)"
+    } else if id == FRAME_COPY {
+        "Duplicate frame (D)"
+    } else if id == FRAME_DELETE {
+        "Delete frame"
+    } else if id == ONION {
+        "Onion skin (O)"
+    } else if id == FPS_DOWN {
+        "Slower"
+    } else if id == FPS_UP {
+        "Faster"
+    } else {
+        ""
+    }
+}
