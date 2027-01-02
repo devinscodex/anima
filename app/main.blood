@@ -24,15 +24,24 @@ const NORMAL: u32 = 35u32
 const FIRM: u32 = 36u32
 const STEADY: u32 = 37u32
 const PEN_TEST: u32 = 40u32
+const EXPORT: u32 = 6u32
+const LAYER_NEW: u32 = 50u32
+const LAYER_DELETE: u32 = 51u32
+const LAYER_ABOVE: u32 = 52u32
+const LAYER_BELOW: u32 = 53u32
+const LAYER_SHOW: u32 = 54u32
+const LAYER_UP: u32 = 55u32
+const LAYER_DOWN: u32 = 56u32
+const LAYER_MERGE: u32 = 57u32
 
 const REPORT: str = "anima-pen-report.txt"
 
 const PNG: str = "PNG picture|*.png"
+const ANIMA: str = "Anima picture|*.anima"
+const OPENABLE: str = "Pictures|*.anima;*.png"
 
 const WIDE: u64 = 2048u64
 const HIGH: u64 = 1536u64
-/// Largest side of a picture opened from a file.
-const LARGEST: u64 = 4096u64
 const COLOURS: u64 = 12u64
 
 struct App {
@@ -146,13 +155,14 @@ fn menus() needs { app.Desktop } {
     app.item(OPEN, "&Open...\tCtrl+O")
     app.item(SAVE, "&Save\tCtrl+S")
     app.item(SAVE_AS, "Save &as...")
+    app.item(EXPORT, "&Export PNG...")
     app.separator()
     app.item(EXIT, "E&xit")
     app.submenu("&Edit")
     app.item(UNDO, "&Undo\tCtrl+Z")
     app.item(REDO, "&Redo\tCtrl+Y")
     app.separator()
-    app.item(CLEAR, "&Clear picture")
+    app.item(CLEAR, "&Clear layer")
     app.submenu("&View")
     app.item(ZOOM_IN, "Zoom &in\t+")
     app.item(ZOOM_OUT, "Zoom &out\t-")
@@ -171,6 +181,17 @@ fn menus() needs { app.Desktop } {
     app.item(FIRM, "Firm pressure")
     app.separator()
     app.item(STEADY, "S&teady lines\tS")
+    app.submenu("&Layer")
+    app.item(LAYER_NEW, "&New layer\tN")
+    app.item(LAYER_DELETE, "&Delete layer")
+    app.item(LAYER_MERGE, "&Merge down\tCtrl+E")
+    app.separator()
+    app.item(LAYER_ABOVE, "Go to layer &above\tPgUp")
+    app.item(LAYER_BELOW, "Go to layer &below\tPgDn")
+    app.item(LAYER_UP, "Move layer &up\tCtrl+PgUp")
+    app.item(LAYER_DOWN, "Move layer do&wn\tCtrl+PgDn")
+    app.separator()
+    app.item(LAYER_SHOW, "&Show layer\tH")
     app.submenu("&Help")
     app.item(PEN_TEST, "&Pen test")
 }
@@ -194,6 +215,9 @@ fn shortcut(key: u32, mods: u32) -> u32 {
             83u32 => SAVE,
             90u32 => UNDO,
             89u32 => REDO,
+            69u32 => LAYER_MERGE,
+            33u32 => LAYER_UP,
+            34u32 => LAYER_DOWN,
             _ => 0u32,
         }
     } else {
@@ -208,6 +232,10 @@ fn shortcut(key: u32, mods: u32) -> u32 {
             49u32 | 97u32 => ACTUAL,
             77u32 => MIRROR,
             83u32 => STEADY,
+            78u32 => LAYER_NEW,
+            33u32 => LAYER_ABOVE,
+            34u32 => LAYER_BELOW,
+            72u32 => LAYER_SHOW,
             _ => 0u32,
         }
     }
@@ -224,7 +252,7 @@ fn command(mut a: App, id: u32) needs { app.Window, app.Desktop, bpx.System } {
         fit(mut a)
     } else if id == OPEN {
         if !may_discard(mut a) { return }
-        if app.pick_file(false, PNG) is .Some(path) {
+        if app.pick_file(false, OPENABLE) is .Some(path) {
             open_file(mut a, path)
             fit(mut a)
         }
@@ -232,12 +260,32 @@ fn command(mut a: App, id: u32) needs { app.Window, app.Desktop, bpx.System } {
         let _ = save(mut a, false)
     } else if id == SAVE_AS {
         let _ = save(mut a, true)
+    } else if id == EXPORT {
+        export(a)
+    } else if id == LAYER_NEW {
+        if add_layer(mut a.doc) { a.changed = true }
+    } else if id == LAYER_DELETE {
+        if delete_layer(mut a.doc) { a.changed = true }
+    } else if id == LAYER_MERGE {
+        if merge_down(mut a.doc) { a.changed = true }
+    } else if id == LAYER_UP {
+        if move_layer(mut a.doc, true) { a.changed = true }
+    } else if id == LAYER_DOWN {
+        if move_layer(mut a.doc, false) { a.changed = true }
+    } else if id == LAYER_ABOVE {
+        if a.doc.active + 1u64 < a.doc.layers.len() { a.doc.active += 1u64 }
+    } else if id == LAYER_BELOW {
+        if a.doc.active > 0u64 { a.doc.active -= 1u64 }
+    } else if id == LAYER_SHOW {
+        a.doc.layers[a.doc.active].visible = !a.doc.layers[a.doc.active].visible
+        compose_all(mut a.doc)
+        a.changed = true
     } else if id == UNDO {
         if undo(mut a.doc) { a.changed = true }
     } else if id == REDO {
         if redo(mut a.doc) { a.changed = true }
     } else if id == CLEAR {
-        clear_all(mut a.doc)
+        clear_layer(mut a.doc)
         if commit(mut a.doc) { a.changed = true }
     } else if id == ZOOM_IN {
         zoom_at(mut a, 1.25, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
@@ -278,12 +326,16 @@ fn marks(a: App) needs { app.Desktop } {
     app.check(FIRM, a.curve == FIRM)
     app.check(STEADY, a.steady)
     app.check(PEN_TEST, a.testing)
+    app.check(LAYER_SHOW, a.doc.layers[a.doc.active].visible)
 }
 
 fn name(a: App) needs { app.Window } {
     let star = if a.changed { "* " } else { "" }
     let file = if a.path == "" { "untitled" } else { a.path }
-    app.title("$star$file - Anima")
+    let layer = a.doc.active + 1u64
+    let count = a.doc.layers.len()
+    let hidden = if a.doc.layers[a.doc.active].visible { "" } else { " (hidden)" }
+    app.title("$star$file - Layer $layer of $count$hidden - Anima")
 }
 
 fn start_test(mut a: App) needs { app.Desktop } {
@@ -326,13 +378,11 @@ fn may_discard(mut a: App) -> bool needs { app.Window, app.Desktop, bpx.System }
 fn save(mut a: App, choose: bool) -> bool needs { app.Window, app.Desktop } {
     let path = a.path.clone()
     if choose || path == "" {
-        let .Some(chosen) = app.pick_file(true, PNG) else { return false }
+        let .Some(chosen) = app.pick_file(true, ANIMA) else { return false }
         path = chosen
     }
-    let pixels = a.doc.pixels.clone()
-    let picture = image.Image { w: a.doc.w.to_u32(), h: a.doc.h.to_u32(), pixels }
-    let .Some(data) = (try image.png.encode(picture)).ok() else {
-        app.message("Could not make the PNG.")
+    let .Some(data) = encode_doc(a.doc) else {
+        app.message("Could not make the file.")
         return false
     }
     if !app.save_file(path, data.view_of()) {
@@ -345,33 +395,38 @@ fn save(mut a: App, choose: bool) -> bool needs { app.Window, app.Desktop } {
     true
 }
 
+/// Write the visible picture as a flat PNG.
+fn export(a: App) needs { app.Desktop } {
+    let .Some(path) = app.pick_file(true, PNG) else { return }
+    let picture = image.Image { w: a.doc.w.to_u32(), h: a.doc.h.to_u32(), pixels: a.doc.pixels.clone() }
+    let .Some(data) = (try image.png.encode(picture)).ok() else {
+        app.message("Could not make the PNG.")
+        return
+    }
+    if !app.save_file(path, data.view_of()) { app.message("Could not write $path") }
+}
+
 fn open_file(mut a: App, path: str) needs { app.Desktop, bpx.System } {
-    let .Some(bytes) = bpx.read_file(path, 100000000u32) else {
+    let .Some(bytes) = bpx.read_file(path, 300000000u32) else {
         app.message("Could not read $path")
         return
     }
-    let .Some(img) = (try image.decode(bytes.view_of(), image.Caps.default())).ok() else {
-        app.message("Not a picture Anima can read: $path")
-        return
-    }
-    let w = img.w.to_u64()
-    let h = img.h.to_u64()
-    if w == 0u64 || h == 0u64 || w > LARGEST || h > LARGEST || img.pixels.len() != w * h * 4u64 {
-        app.message("Pictures up to 4096 x 4096 only: $path")
-        return
-    }
-    // Anima has one opaque layer: lay transparency over white.
-    let pixels: Vec<u8> = std.Vec.filled(w * h * 4u64, 255u8)
-    for i in 0..w * h {
-        let o = i * 4u64
-        let alpha = img.pixels[o + 3u64].to_u32()
-        for c in 0..3u64 {
-            pixels[o + c] = ((img.pixels[o + c].to_u32() * alpha + 255u32 * (255u32 - alpha) + 127u32) / 255u32).to_u8()
+    if is_doc(bytes.view_of()) {
+        let .Some(doc) = decode_doc(bytes.view_of()) else {
+            app.message("This Anima picture is damaged: $path")
+            return
         }
+        a.doc = doc
+        a.path = path.clone()
+    } else {
+        let .Some(img) = decode_picture(bytes.view_of()) else {
+            app.message("Anima reads .anima files and pictures up to 4096 x 4096: $path")
+            return
+        }
+        a.doc = import(img)
+        // Saving writes an .anima file, so ask for its name.
+        a.path = ""
     }
-    a.doc = of_pixels(w, h, move pixels)
-    // Saving a JPEG or other file would put PNG data under its name.
-    a.path = if path.ends_with(".png") || path.ends_with(".PNG") { path.clone() } else { "" }
     a.changed = false
 }
 
@@ -394,9 +449,13 @@ fn show(a: App, area: app.Rect) needs { app.Window } {
     app.Window.present(a.doc.pixels.view_of(), a.doc.w.to_u32(), a.doc.h.to_u32(), a.v, area)
 }
 
-/// Draw one segment and show what it covered.
-fn segment(mut a: App, x: f32, y: f32, width: f32, ink: bpx.Color) needs { app.Window } {
-    paint(mut a.doc, a.last_x, a.last_y, x, y, width, ink)
+/// Draw or erase one segment and show what it covered.
+fn segment(mut a: App, x: f32, y: f32, width: f32, erasing: bool) needs { app.Window } {
+    if erasing {
+        erase(mut a.doc, a.last_x, a.last_y, x, y, width)
+    } else {
+        paint(mut a.doc, a.last_x, a.last_y, x, y, width, colour(a.colour))
+    }
     let pad = width / 2.0 + 2.0
     show(a, app.client_rect(a.v, a.cw, a.last_x.min(x) - pad, a.last_y.min(y) - pad, a.last_x.max(x) + pad, a.last_y.max(y) + pad))
     a.last_x = x
@@ -427,6 +486,8 @@ fn pointer(mut a: App, e: app.Event) needs { app.Window, app.Desktop, bpx.System
         }
         // The right button is left alone.
         if e.tool == app.MOUSE && e.buttons & app.PRIMARY == 0u32 { return }
+        // Painting on a hidden layer would change nothing on screen.
+        if !a.doc.layers[a.doc.active].visible { return }
         a.drawing = true
         a.last_x = picture_x(a, e.x)
         a.last_y = picture_y(a, e.y)
@@ -441,7 +502,6 @@ fn pointer(mut a: App, e: app.Event) needs { app.Window, app.Desktop, bpx.System
     let shaped = if a.curve == SOFT { force.sqrt() } else if a.curve == FIRM { force * force } else { force }
     let erasing = a.erasing || e.tool == app.ERASER
     let width = (a.size * (0.1 + 0.9 * shaped)).max(1.0) * (if erasing { 3.0 } else { 1.0 })
-    let ink = if erasing { colour(1u64) } else { colour(a.colour) }
     let x = picture_x(a, e.x)
     let y = picture_y(a, e.y)
     if a.steady && e.kind == app.MOVE {
@@ -449,7 +509,7 @@ fn pointer(mut a: App, e: app.Event) needs { app.Window, app.Desktop, bpx.System
         x = a.last_x + (x - a.last_x) * 0.35
         y = a.last_y + (y - a.last_y) * 0.35
     }
-    segment(mut a, x, y, width, ink)
+    segment(mut a, x, y, width, erasing)
 }
 
 // The tool bar is a column of square cells, two colours to a row:
