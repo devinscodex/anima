@@ -1,0 +1,267 @@
+namespace anima
+
+// Animation frames. The frame being drawn is the live Doc; the others are
+// packed away with their own undo history.
+
+const FRAMES: u64 = 96u64
+const THUMB_W: u64 = 72u64
+const THUMB_H: u64 = 54u64
+
+/// A layer, run-length packed: (pixel count, RGBA) per run.
+struct Cel {
+    visible: bool
+    data: Vec<u8>
+}
+
+struct Frame {
+    cels: Vec<Cel>
+    active: u64
+    undo: Vec<Step>
+    redo: Vec<Step>
+    /// THUMB_W x THUMB_H opaque RGBA.
+    thumb: Vec<u8>
+}
+
+struct Film {
+    w: u64
+    h: u64
+    /// `frames[at]` is an empty placeholder while its Doc is live.
+    frames: Vec<Frame>
+    at: u64
+    fps: u32
+}
+
+fn empty_frame() -> Frame {
+    let cels: Vec<Cel> = Vec.new()
+    let undo: Vec<Step> = Vec.new()
+    let redo: Vec<Step> = Vec.new()
+    let thumb: Vec<u8> = Vec.new()
+    Frame { cels, active: 0u64, undo, redo, thumb }
+}
+
+/// A film of one frame, the one in `d`.
+fn film_of(d: Doc) -> Film {
+    let frames: Vec<Frame> = Vec.new()
+    frames.push(empty_frame())
+    Film { w: d.w, h: d.h, frames, at: 0u64, fps: 12u32 }
+}
+
+fn pack(px: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let n = px.len() / 4u64
+    let i = 0u64
+    while i < n {
+        let o = i * 4u64
+        let run = 1u64
+        while i + run < n && px[o] == px[o + run * 4u64] && px[o + 1u64] == px[o + run * 4u64 + 1u64] && px[o + 2u64] == px[o + run * 4u64 + 2u64] && px[o + 3u64] == px[o + run * 4u64 + 3u64] {
+            run += 1u64
+        }
+        push_u32(mut out, run.to_u32())
+        for c in 0..4u64 {
+            out.push(px[o + c])
+        }
+        i += run
+    }
+    out
+}
+
+fn unpack(data: [u8], bytes: u64) -> Vec<u8> {
+    let out: Vec<u8> = std.Vec.filled(bytes, 0u8)
+    let at = 0u64
+    let o = 0u64
+    while at + 8u64 <= data.len() {
+        let run = read_u32(data, at).to_u64()
+        // Transparent runs are already in place.
+        if data[at + 7u64] != 0u8 {
+            for i in 0..run {
+                for c in 0..4u64 {
+                    out[o + i * 4u64 + c] = data[at + 4u64 + c]
+                }
+            }
+        }
+        o += run * 4u64
+        at += 8u64
+    }
+    out
+}
+
+/// Where a `w` x `h` picture sits inside a thumbnail.
+fn thumb_fit(w: u64, h: u64) -> (u64, u64, u64, u64) {
+    let tw = THUMB_W
+    let th = std.num.max(h * THUMB_W / w, 1u64)
+    if th > THUMB_H {
+        th = THUMB_H
+        tw = std.num.max(w * THUMB_H / h, 1u64)
+    }
+    ((THUMB_W - tw) / 2u64, (THUMB_H - th) / 2u64, tw, th)
+}
+
+/// The shown picture shrunk to a thumbnail.
+fn thumbnail(d: Doc) -> Vec<u8> {
+    let out: Vec<u8> = std.Vec.filled(THUMB_W * THUMB_H * 4u64, 60u8)
+    let (left, top, tw, th) = thumb_fit(d.w, d.h)
+    for y in 0..th {
+        for x in 0..tw {
+            let o = ((top + y) * THUMB_W + left + x) * 4u64
+            let from = (y * d.h / th * d.w + x * d.w / tw) * 4u64
+            for c in 0..3u64 {
+                out[o + c] = 255u8
+            }
+            out[o + 3u64] = 255u8
+            for i in 0..d.layers.len() {
+                if !d.layers[i].visible { continue }
+                let keep = 255u32 - d.layers[i].pixels[from + 3u64].to_u32()
+                for c in 0..3u64 {
+                    out[o + c] = std.num.min(d.layers[i].pixels[from + c].to_u32() + scale(out[o + c], keep), 255u32).to_u8()
+                }
+            }
+        }
+    }
+    out
+}
+
+fn stash(move d: Doc) -> Frame {
+    let thumb = thumbnail(d)
+    let cels: Vec<Cel> = Vec.new()
+    for i in 0..d.layers.len() {
+        cels.push(Cel { visible: d.layers[i].visible, data: pack(d.layers[i].pixels.view_of()) })
+    }
+    let Doc { w: _, h: _, layers: _, active, pixels: _, ghost: _, undo, redo, saved: _, step: _ } = d
+    Frame { cels, active, undo, redo, thumb }
+}
+
+fn wake(move f: Frame, w: u64, h: u64) -> Doc {
+    let layers: Vec<Layer> = Vec.new()
+    for i in 0..f.cels.len() {
+        layers.push(Layer { visible: f.cels[i].visible, pixels: unpack(f.cels[i].data.view_of(), w * h * 4u64) })
+    }
+    let Frame { cels: _, active, undo, redo, thumb: _ } = f
+    let d = of_layers(w, h, move layers)
+    d.active = active
+    d.undo = undo
+    d.redo = redo
+    d
+}
+
+/// Make frame `to` the live one.
+fn go(mut film: Film, mut d: Doc, to: u64) {
+    if to == film.at || to >= film.frames.len() { return }
+    let next = std.mem.replace(mut film.frames[to], empty_frame())
+    let woken = wake(move next, film.w, film.h)
+    let old = std.mem.replace(mut d, move woken)
+    film.frames[film.at] = stash(move old)
+    film.at = to
+}
+
+fn insert_frame(mut frames: Vec<Frame>, at: u64, move f: Frame) {
+    let above: Vec<Frame> = Vec.new()
+    while frames.len() > at {
+        let .Some(x) = (try frames.pop()).ok() else { break }
+        above.push(move x)
+    }
+    frames.push(move f)
+    while above.len() > 0u64 {
+        let .Some(x) = (try above.pop()).ok() else { break }
+        frames.push(move x)
+    }
+}
+
+/// Add a frame after the current one and go to it: a copy, or empty with the
+/// same layers.
+fn add_frame(mut film: Film, mut d: Doc, copy: bool) -> bool {
+    if film.frames.len() >= FRAMES { return false }
+    let layers: Vec<Layer> = Vec.new()
+    for i in 0..d.layers.len() {
+        let l = if copy { copy_layer(d.layers[i]) } else { empty_layer(film.w, film.h) }
+        l.visible = d.layers[i].visible
+        layers.push(move l)
+    }
+    let fresh = of_layers(film.w, film.h, move layers)
+    fresh.active = d.active
+    let at = film.at + 1u64
+    insert_frame(mut film.frames, at, stash(move fresh))
+    go(mut film, mut d, at)
+    true
+}
+
+fn delete_frame(mut film: Film, mut d: Doc) -> bool {
+    if film.frames.len() < 2u64 { return false }
+    let gone = film.at
+    go(mut film, mut d, if gone == 0u64 { 1u64 } else { gone - 1u64 })
+    let _ = (try film.frames.remove(gone)).ok()
+    if gone < film.at { film.at -= 1u64 }
+    true
+}
+
+/// A frame's layers, whether it is live or packed.
+fn layers_of(film: Film, d: Doc, i: u64) -> Vec<Layer> {
+    let layers: Vec<Layer> = Vec.new()
+    if i == film.at {
+        for j in 0..d.layers.len() {
+            layers.push(copy_layer(d.layers[j]))
+        }
+    } else {
+        for j in 0..film.frames[i].cels.len() {
+            let pixels = unpack(film.frames[i].cels[j].data.view_of(), film.w * film.h * 4u64)
+            layers.push(Layer { visible: film.frames[i].cels[j].visible, pixels })
+        }
+    }
+    layers
+}
+
+/// Add a neighbouring frame's paint to the onion skin, tinted and faint.
+fn haunt(mut ghost: Vec<u8>, film: Film, d: Doc, i: u64, r: u32, g: u32, b: u32) {
+    let layers = layers_of(film, d, i)
+    for p in 0..film.w * film.h {
+        let o = p * 4u64
+        let a = 0u32
+        for j in 0..layers.len() {
+            if !layers[j].visible { continue }
+            let top = layers[j].pixels[o + 3u64].to_u32()
+            a = top + (a * (255u32 - top) + 127u32) / 255u32
+        }
+        if a == 0u32 { continue }
+        a = a * 80u32 / 255u32
+        let keep = 255u32 - a
+        ghost[o] = std.num.min(r * a / 255u32 + scale(ghost[o], keep), 255u32).to_u8()
+        ghost[o + 1u64] = std.num.min(g * a / 255u32 + scale(ghost[o + 1u64], keep), 255u32).to_u8()
+        ghost[o + 2u64] = std.num.min(b * a / 255u32 + scale(ghost[o + 2u64], keep), 255u32).to_u8()
+        ghost[o + 3u64] = std.num.min(a + scale(ghost[o + 3u64], keep), 255u32).to_u8()
+    }
+}
+
+/// Redraw the live frame with or without its neighbours showing through:
+/// the one before in blue, the one after in red.
+fn onion(mut d: Doc, film: Film, on: bool) {
+    let ghost: Vec<u8> = Vec.new()
+    if on && film.frames.len() > 1u64 {
+        ghost = std.Vec.filled(film.w * film.h * 4u64, 0u8)
+        if film.at + 1u64 < film.frames.len() { haunt(mut ghost, film, d, film.at + 1u64, 230u32, 40u32, 50u32) }
+        if film.at > 0u64 { haunt(mut ghost, film, d, film.at - 1u64, 30u32, 100u32, 230u32) }
+    }
+    d.ghost = move ghost
+    compose_all(mut d)
+}
+
+/// Frame `i` flat on white, every `div`th pixel.
+fn still(film: Film, d: Doc, i: u64, div: u64) -> Vec<u8> {
+    let layers = layers_of(film, d, i)
+    let w = film.w / div
+    let h = film.h / div
+    let out: Vec<u8> = std.Vec.filled(w * h * 4u64, 255u8)
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 4u64
+            let from = (y * div * film.w + x * div) * 4u64
+            for j in 0..layers.len() {
+                if !layers[j].visible { continue }
+                let keep = 255u32 - layers[j].pixels[from + 3u64].to_u32()
+                if keep == 255u32 { continue }
+                for c in 0..3u64 {
+                    out[o + c] = std.num.min(layers[j].pixels[from + c].to_u32() + scale(out[o + c], keep), 255u32).to_u8()
+                }
+            }
+        }
+    }
+    out
+}

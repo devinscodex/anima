@@ -1,0 +1,26 @@
+namespace anima
+
+test "colours survive the trip through hue, saturation and value" {
+    for i in 0..COLOURS {
+        let c = preset_colour(i)
+        let (h, s, v) = to_hsv(c)
+        let back = from_hsv(h, s, v)
+        assert(back.r == c.r && back.g == c.g && back.b == c.b)
+    }
+}
+
+test "text is drawn inside its width and clipped at the edges" {
+    let a = art(100u64, 30u64, rgb(0u8, 0u8, 0u8))
+    write(mut a, 4u64, 2u64, "Layer 1", rgb(255u8, 255u8, 255u8), false)
+    let wide = 4u64 + text_width("Layer 1", false)
+    let inside = false
+    for y in 0..30u64 {
+        for x in 0..100u64 {
+            if a.px[(y * 100u64 + x) * 4u64] == 0u8 { continue }
+            assert(x >= 4u64 && x < wide)
+            inside = true
+        }
+    }
+    assert(inside)
+    write(mut a, 90u64, 20u64, "clipped", rgb(255u8, 255u8, 255u8), true)
+}

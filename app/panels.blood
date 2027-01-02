@@ -1,0 +1,344 @@
+namespace anima
+
+// The tool bar, options bar, colour and layer dock, and timeline. Each is drawn
+// whole and records where it can be clicked, in window pixels.
+
+const TOP: u64 = 46u64
+const LEFT: u64 = 56u64
+const RIGHT: u64 = 264u64
+const BOTTOM: u64 = 150u64
+
+// Clickable things that are not menu commands.
+const SIZE_SLIDER: u32 = 100u32
+const SV_BOX: u32 = 101u32
+const HUE_BAR: u32 = 102u32
+const SWATCH: u32 = 103u32
+const LAYER_ROW: u32 = 104u32
+const LAYER_EYE: u32 = 105u32
+const FRAME_CELL: u32 = 106u32
+
+const COLOURS: u64 = 12u64
+const SIZE_MAX: f32 = 300.0
+
+@derive(Copy) struct Hot {
+    x0: u64
+    y0: u64
+    x1: u64
+    y1: u64
+    id: u32
+    arg: u64
+}
+
+/// A panel being drawn at (`x`, `y`) of the window.
+struct Panel {
+    art: Art
+    x: u64
+    y: u64
+    /// Percent of 96 dots per inch.
+    k: u64
+    hot: Vec<Hot>
+}
+
+fn preset_colour(i: u64) -> bpx.Color {
+    match i {
+        0u64 => rgb(20u8, 20u8, 24u8),
+        1u64 => rgb(255u8, 255u8, 255u8),
+        2u64 => rgb(128u8, 128u8, 128u8),
+        3u64 => rgb(180u8, 35u8, 44u8),
+        4u64 => rgb(226u8, 110u8, 40u8),
+        5u64 => rgb(240u8, 204u8, 60u8),
+        6u64 => rgb(78u8, 154u8, 81u8),
+        7u64 => rgb(47u8, 111u8, 191u8),
+        8u64 => rgb(120u8, 70u8, 170u8),
+        9u64 => rgb(226u8, 130u8, 170u8),
+        10u64 => rgb(122u8, 70u8, 30u8),
+        _ => rgb(242u8, 200u8, 165u8),
+    }
+}
+
+/// A length at 96 DPI in this window's pixels.
+fn px(k: u64, v: u64) -> u64 { v * k / 100u64 }
+
+fn panel(w: u64, h: u64, x: u64, y: u64, k: u64) -> Panel {
+    let hot: Vec<Hot> = Vec.new()
+    Panel { art: art(w, h, panel_ink()), x, y, k, hot }
+}
+
+fn hot(mut p: Panel, x: u64, y: u64, w: u64, h: u64, id: u32, arg: u64) {
+    p.hot.push(Hot { x0: p.x + x, y0: p.y + y, x1: p.x + x + w, y1: p.y + y + h, id, arg })
+}
+
+fn label(mut p: Panel, x: u64, y: u64, s: str, ink: bpx.Color) {
+    write(mut p.art, x, y, s, ink, p.k >= 140u64)
+}
+
+fn label_width(p: Panel, s: str) -> u64 { text_width(s, p.k >= 140u64) }
+
+fn line_height(p: Panel) -> u64 { if p.k >= 140u64 { BIG_H } else { SMALL_H } }
+
+/// A text button; gives the x after it.
+fn button(mut p: Panel, x: u64, y: u64, s: str, on: bool, id: u32) -> u64 {
+    let w = label_width(p, s.clone()) + px(p.k, 20u64)
+    let h = px(p.k, 28u64)
+    pill(mut p.art, x, y, w, h, px(p.k, 6u64), if on { accent_ink() } else { raised_ink() })
+    let ty = y + (h - std.num.min(h, line_height(p))) / 2u64
+    label(mut p, x + px(p.k, 10u64), ty, s, text_ink())
+    hot(mut p, x, y, w, h, id, 0u64)
+    x + w + px(p.k, 6u64)
+}
+
+/// A square tool button with an icon drawn by `tool_icon`.
+fn tool_button(mut p: Panel, x: u64, y: u64, on: bool, id: u32) {
+    let s = px(p.k, 40u64)
+    pill(mut p.art, x, y, s, s, px(p.k, 8u64), if on { accent_ink() } else { panel_ink() })
+    tool_icon(mut p.art, x.to_f32(), y.to_f32(), s.to_f32(), id)
+    hot(mut p, x, y, s, s, id, 0u64)
+}
+
+fn tool_icon(mut a: Art, x: f32, y: f32, s: f32, id: u32) {
+    let ink = text_ink()
+    let w = s * 0.08
+    if id == BRUSH {
+        stroke(mut a, x + s * 0.3, y + s * 0.7, x + s * 0.76, y + s * 0.24, w * 1.4, ink)
+        disc(mut a, x + s * 0.3, y + s * 0.7, s * 0.22, ink)
+    } else if id == ERASER {
+        stroke(mut a, x + s * 0.36, y + s * 0.62, x + s * 0.64, y + s * 0.34, s * 0.28, ink)
+        stroke(mut a, x + s * 0.25, y + s * 0.82, x + s * 0.75, y + s * 0.82, w, ink)
+    } else if id == PICK {
+        stroke(mut a, x + s * 0.24, y + s * 0.76, x + s * 0.6, y + s * 0.4, w * 1.2, ink)
+        stroke(mut a, x + s * 0.6, y + s * 0.4, x + s * 0.74, y + s * 0.26, s * 0.2, ink)
+        stroke(mut a, x + s * 0.48, y + s * 0.28, x + s * 0.72, y + s * 0.52, w, ink)
+    } else if id == HAND {
+        stroke(mut a, x + s * 0.5, y + s * 0.2, x + s * 0.5, y + s * 0.8, w, ink)
+        stroke(mut a, x + s * 0.2, y + s * 0.5, x + s * 0.8, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.4, y + s * 0.3, x + s * 0.5, y + s * 0.2, w, ink)
+        stroke(mut a, x + s * 0.6, y + s * 0.3, x + s * 0.5, y + s * 0.2, w, ink)
+        stroke(mut a, x + s * 0.4, y + s * 0.7, x + s * 0.5, y + s * 0.8, w, ink)
+        stroke(mut a, x + s * 0.6, y + s * 0.7, x + s * 0.5, y + s * 0.8, w, ink)
+        stroke(mut a, x + s * 0.3, y + s * 0.4, x + s * 0.2, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.3, y + s * 0.6, x + s * 0.2, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.7, y + s * 0.4, x + s * 0.8, y + s * 0.5, w, ink)
+        stroke(mut a, x + s * 0.7, y + s * 0.6, x + s * 0.8, y + s * 0.5, w, ink)
+    } else if id == UNDO || id == REDO {
+        let side: f32 = if id == UNDO { -1.0 } else { 1.0 }
+        let mid = x + s * 0.5
+        let tip = mid + side * s * 0.28
+        stroke(mut a, mid - s * 0.28, y + s * 0.5, mid + s * 0.28, y + s * 0.5, w, ink)
+        stroke(mut a, tip, y + s * 0.5, tip - side * s * 0.18, y + s * 0.32, w, ink)
+        stroke(mut a, tip, y + s * 0.5, tip - side * s * 0.18, y + s * 0.68, w, ink)
+    }
+}
+
+fn top_bar(a: App) -> Panel {
+    let p = panel(a.cw.to_u64(), px(a.k, TOP), 0u64, 0u64, a.k)
+    let y = px(p.k, 9u64)
+    let ty = y + px(p.k, 5u64)
+    label(mut p, px(p.k, 14u64), ty, "Anima", text_ink())
+    let x = px(p.k, 82u64)
+    label(mut p, x, ty, "Size", dim_ink())
+    x += px(p.k, 38u64)
+    // The slider is squared, so small sizes get room.
+    let w = px(p.k, 170u64)
+    let at = ((a.size / SIZE_MAX).sqrt() * w.to_f32()).to_u64()
+    pill(mut p.art, x, y + px(p.k, 11u64), w, px(p.k, 6u64), px(p.k, 3u64), well_ink())
+    pill(mut p.art, x, y + px(p.k, 11u64), std.num.max(at, px(p.k, 6u64)), px(p.k, 6u64), px(p.k, 3u64), accent_ink())
+    disc(mut p.art, (x + at).to_f32(), (y + px(p.k, 14u64)).to_f32(), px(p.k, 16u64).to_f32(), text_ink())
+    hot(mut p, x, y, w, px(p.k, 28u64), SIZE_SLIDER, 0u64)
+    x += w + px(p.k, 14u64)
+    let size = (a.size + 0.5).to_u32()
+    label(mut p, x, ty, "$size px", text_ink())
+    x += px(p.k, 70u64)
+    label(mut p, x, ty, "Pressure", dim_ink())
+    x += px(p.k, 68u64)
+    x = button(mut p, x, y, "Soft", a.curve == SOFT, SOFT)
+    x = button(mut p, x, y, "Normal", a.curve == NORMAL, NORMAL)
+    x = button(mut p, x, y, "Firm", a.curve == FIRM, FIRM)
+    x += px(p.k, 14u64)
+    x = button(mut p, x, y, "Steady", a.steady, STEADY)
+    x = button(mut p, x, y, "Mirror", a.v.mirror != 0u32, MIRROR)
+    x += px(p.k, 14u64)
+    x = button(mut p, x, y, "-", false, ZOOM_OUT)
+    let zoom = (a.v.zoom * 100.0 + 0.5).to_u32()
+    label(mut p, x + px(p.k, 4u64), ty, "$zoom%", text_ink())
+    x += px(p.k, 56u64)
+    x = button(mut p, x, y, "+", false, ZOOM_IN)
+    let _ = button(mut p, x, y, "Fit", false, FIT)
+    let bottom = p.art.h - 1u64
+    let across = p.art.w
+    block(mut p.art, 0u64, bottom, across, 1u64, edge_ink())
+    p
+}
+
+fn left_bar(a: App, high: u64) -> Panel {
+    let p = panel(px(a.k, LEFT), high, 0u64, px(a.k, TOP), a.k)
+    let x = px(p.k, 8u64)
+    let y = px(p.k, 8u64)
+    let step = px(p.k, 44u64)
+    tool_button(mut p, x, y, a.tool == BRUSH, BRUSH)
+    tool_button(mut p, x, y + step, a.tool == ERASER, ERASER)
+    tool_button(mut p, x, y + 2u64 * step, a.tool == PICK, PICK)
+    tool_button(mut p, x, y + 3u64 * step, a.tool == HAND, HAND)
+    tool_button(mut p, x, y + 4u64 * step + px(p.k, 12u64), false, UNDO)
+    tool_button(mut p, x, y + 5u64 * step + px(p.k, 12u64), false, REDO)
+    let s = px(p.k, 40u64)
+    pill(mut p.art, x, y + 6u64 * step + px(p.k, 28u64), s, s, px(p.k, 8u64), text_ink())
+    pill(mut p.art, x + 2u64, y + 6u64 * step + px(p.k, 28u64) + 2u64, s - 4u64, s - 4u64, px(p.k, 7u64), a.ink)
+    p
+}
+
+fn colour_box(a: App, mut p: Panel) -> u64 {
+    let x = px(p.k, 12u64)
+    let w = p.art.w - 2u64 * x
+    label(mut p, x, px(p.k, 8u64), "Color", dim_ink())
+    let y = px(p.k, 30u64)
+    let h = px(p.k, 140u64)
+    for row in 0..h {
+        let v = 1.0 - row.to_f32() / (h - 1u64).to_f32()
+        for col in 0..w {
+            put(mut p.art, x + col, y + row, from_hsv(a.hue, col.to_f32() / (w - 1u64).to_f32(), v))
+        }
+    }
+    let cx = (x + (a.sat * (w - 1u64).to_f32()).to_u64()).to_f32()
+    let cy = (y + ((1.0 - a.val) * (h - 1u64).to_f32()).to_u64()).to_f32()
+    disc(mut p.art, cx, cy, px(p.k, 14u64).to_f32(), text_ink())
+    disc(mut p.art, cx, cy, px(p.k, 10u64).to_f32(), a.ink)
+    hot(mut p, x, y, w, h, SV_BOX, 0u64)
+    let hy = y + h + px(p.k, 10u64)
+    let hh = px(p.k, 14u64)
+    for col in 0..w {
+        block(mut p.art, x + col, hy, 1u64, hh, from_hsv(col.to_f32() * 359.0 / (w - 1u64).to_f32(), 0.85, 0.95))
+    }
+    let at = (x + (a.hue / 359.0 * (w - 1u64).to_f32()).to_u64()).to_f32()
+    stroke(mut p.art, at, hy.to_f32() - 2.0, at, (hy + hh).to_f32() + 2.0, px(p.k, 4u64).to_f32(), text_ink())
+    hot(mut p, x, hy, w, hh, HUE_BAR, 0u64)
+    let sy = hy + hh + px(p.k, 12u64)
+    let cell = w / 6u64
+    for i in 0..COLOURS {
+        let sx = x + i % 6u64 * cell
+        let row = sy + i / 6u64 * px(p.k, 30u64)
+        pill(mut p.art, sx + 2u64, row, cell - 4u64, px(p.k, 26u64), px(p.k, 5u64), preset_colour(i))
+        hot(mut p, sx, row, cell, px(p.k, 28u64), SWATCH, i)
+    }
+    sy + px(p.k, 66u64)
+}
+
+fn right_dock(a: App, high: u64) -> Panel {
+    let w = px(a.k, RIGHT)
+    let p = panel(w, high, a.cw.to_u64() - w, px(a.k, TOP), a.k)
+    let y = colour_box(a, mut p)
+    block(mut p.art, 0u64, y, w, 1u64, edge_ink())
+    let x = px(p.k, 12u64)
+    label(mut p, x, y + px(p.k, 14u64), "Layers", dim_ink())
+    let by = y + px(p.k, 36u64)
+    let bx = x
+    bx = button(mut p, bx, by, "+", false, LAYER_NEW)
+    bx = button(mut p, bx, by, "-", false, LAYER_DELETE)
+    bx = button(mut p, bx, by, "Up", false, LAYER_UP)
+    bx = button(mut p, bx, by, "Down", false, LAYER_DOWN)
+    let _ = button(mut p, bx, by, "Merge", false, LAYER_MERGE)
+    let row_h = px(p.k, 48u64)
+    let top = by + px(p.k, 36u64)
+    if high <= top + row_h { return p }
+    let room = (high - top) / row_h
+    let count = a.doc.layers.len()
+    // Top layer first; scrolled so the active one shows.
+    let above = count - 1u64 - a.doc.active
+    let skip = if above >= room { above - room + 1u64 } else { 0u64 }
+    for n in skip..std.num.min(count, skip + room) {
+        let i = count - 1u64 - n
+        let ry = top + (n - skip) * row_h
+        let on = i == a.doc.active
+        pill(mut p.art, x, ry, w - 2u64 * x, row_h - px(p.k, 4u64), px(p.k, 6u64), if on { accent_ink() } else { raised_ink() })
+        // An eye, crossed out when the layer is hidden.
+        let ex = (x + px(p.k, 18u64)).to_f32()
+        let ey = (ry + px(p.k, 22u64)).to_f32()
+        let r = px(p.k, 9u64).to_f32()
+        let thin = px(p.k, 2u64).to_f32()
+        let eye = if a.doc.layers[i].visible { text_ink() } else { dim_ink() }
+        stroke(mut p.art, ex - r, ey, ex, ey - r * 0.6, thin, eye)
+        stroke(mut p.art, ex, ey - r * 0.6, ex + r, ey, thin, eye)
+        stroke(mut p.art, ex - r, ey, ex, ey + r * 0.6, thin, eye)
+        stroke(mut p.art, ex, ey + r * 0.6, ex + r, ey, thin, eye)
+        if a.doc.layers[i].visible {
+            disc(mut p.art, ex, ey, r * 0.7, eye)
+        } else {
+            stroke(mut p.art, ex - r, ey + r * 0.8, ex + r, ey - r * 0.8, thin, eye)
+        }
+        let tx = x + px(p.k, 36u64)
+        layer_thumb(mut p.art, tx, ry + px(p.k, 5u64), px(p.k, 45u64), px(p.k, 34u64), a.doc, i)
+        let number = i + 1u64
+        label(mut p, tx + px(p.k, 56u64), ry + px(p.k, 13u64), "Layer $number", text_ink())
+        hot(mut p, x, ry, px(p.k, 34u64), row_h, LAYER_EYE, i)
+        hot(mut p, x + px(p.k, 34u64), ry, w - 2u64 * x - px(p.k, 34u64), row_h, LAYER_ROW, i)
+    }
+    p
+}
+
+/// One layer over a white box.
+fn layer_thumb(mut a: Art, x: u64, y: u64, w: u64, h: u64, d: Doc, i: u64) {
+    for row in 0..h {
+        for col in 0..w {
+            if x + col >= a.w || y + row >= a.h { continue }
+            let from = (row * d.h / h * d.w + col * d.w / w) * 4u64
+            let keep = 255u32 - d.layers[i].pixels[from + 3u64].to_u32()
+            let o = ((y + row) * a.w + x + col) * 4u64
+            for c in 0..3u64 {
+                a.px[o + c] = std.num.min(d.layers[i].pixels[from + c].to_u32() + keep, 255u32).to_u8()
+            }
+        }
+    }
+}
+
+/// `frame` is the one highlighted: the live one, or the one playing.
+fn timeline(a: App, frame: u64) -> Panel {
+    let h = px(a.k, BOTTOM)
+    let p = panel(a.cw.to_u64(), h, 0u64, a.ch.to_u64() - h, a.k)
+    let across = p.art.w
+    block(mut p.art, 0u64, 0u64, across, 1u64, edge_ink())
+    let y = px(p.k, 8u64)
+    let ty = y + px(p.k, 5u64)
+    let x = button(mut p, px(p.k, 10u64), y, if a.playing { "Stop" } else { "Play" }, a.playing, PLAY)
+    x = button(mut p, x, y, "<", false, FRAME_PREV)
+    x = button(mut p, x, y, ">", false, FRAME_NEXT)
+    let number = frame + 1u64
+    let count = a.film.frames.len()
+    label(mut p, x + px(p.k, 8u64), ty, "Frame $number / $count", text_ink())
+    x += px(p.k, 130u64)
+    x = button(mut p, x, y, "+ Frame", false, FRAME_ADD)
+    x = button(mut p, x, y, "Duplicate", false, FRAME_COPY)
+    x = button(mut p, x, y, "Delete", false, FRAME_DELETE)
+    x += px(p.k, 14u64)
+    x = button(mut p, x, y, "Onion skin", a.skin, ONION)
+    x += px(p.k, 14u64)
+    x = button(mut p, x, y, "-", false, FPS_DOWN)
+    let fps = a.film.fps
+    label(mut p, x + px(p.k, 4u64), ty, "$fps fps", text_ink())
+    x += px(p.k, 60u64)
+    let _ = button(mut p, x, y, "+", false, FPS_UP)
+    let cw = px(p.k, 84u64)
+    let room = std.num.max((across - px(p.k, 20u64)) / cw, 1u64)
+    let skip = if frame >= room { frame - room + 1u64 } else { 0u64 }
+    let cy = px(p.k, 46u64)
+    for i in skip..std.num.min(count, skip + room) {
+        let cx = px(p.k, 10u64) + (i - skip) * cw
+        pill(mut p.art, cx, cy, cw - px(p.k, 6u64), px(p.k, 66u64), px(p.k, 6u64), if i == frame { accent_ink() } else { well_ink() })
+        let tw = px(p.k, THUMB_W)
+        let th = px(p.k, THUMB_H)
+        let left = cx + px(p.k, 3u64)
+        let top = cy + px(p.k, 6u64)
+        if i == a.film.at {
+            let now = thumbnail(a.doc)
+            picture(mut p.art, left, top, tw, th, now.view_of(), THUMB_W, THUMB_H)
+        } else {
+            picture(mut p.art, left, top, tw, th, a.film.frames[i].thumb.view_of(), THUMB_W, THUMB_H)
+        }
+        let n = i + 1u64
+        label(mut p, cx + px(p.k, 34u64), cy + px(p.k, 70u64), "$n", dim_ink())
+        hot(mut p, cx, cy, cw, px(p.k, 84u64), FRAME_CELL, i)
+    }
+    let wide = a.film.w
+    let tall = a.film.h
+    let layer = a.doc.active + 1u64
+    label(mut p, px(p.k, 10u64), px(p.k, 132u64), "$wide x $tall   |   Layer $layer", dim_ink())
+    p
+}

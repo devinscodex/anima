@@ -33,6 +33,18 @@ const LAYER_SHOW: u32 = 54u32
 const LAYER_UP: u32 = 55u32
 const LAYER_DOWN: u32 = 56u32
 const LAYER_MERGE: u32 = 57u32
+const PICK: u32 = 38u32
+const HAND: u32 = 39u32
+const FRAME_ADD: u32 = 60u32
+const FRAME_COPY: u32 = 61u32
+const FRAME_DELETE: u32 = 62u32
+const FRAME_PREV: u32 = 63u32
+const FRAME_NEXT: u32 = 64u32
+const PLAY: u32 = 65u32
+const ONION: u32 = 66u32
+const FPS_UP: u32 = 67u32
+const FPS_DOWN: u32 = 68u32
+const EXPORT_FRAMES: u32 = 69u32
 
 const REPORT: str = "anima-pen-report.txt"
 
@@ -42,10 +54,11 @@ const OPENABLE: str = "Pictures|*.anima;*.png"
 
 const WIDE: u64 = 2048u64
 const HIGH: u64 = 1536u64
-const COLOURS: u64 = 12u64
 
 struct App {
+    /// The frame being drawn.
     doc: Doc
+    film: Film
     path: str
     changed: bool
     // View: picture point at the canvas's top left, and screen pixels per picture pixel.
@@ -53,9 +66,28 @@ struct App {
     // Client size and the tool bar's width.
     cw: u32
     ch: u32
-    colour: u64
+    /// Percent of 96 dots per inch.
+    k: u64
+    ink: bpx.Color
+    hue: f32
+    sat: f32
+    val: f32
     size: f32
-    erasing: bool
+    /// `BRUSH`, `ERASER`, `PICK` or `HAND`.
+    tool: u32
+    /// Onion skin on.
+    skin: bool
+    playing: bool
+    /// The frame playing, and every frame flat, `shrink` times smaller.
+    shown: u64
+    shrink: u64
+    reel: Vec<Vec<u8>>
+    /// The widget being dragged, 0 for none.
+    grab: u32
+    top_hot: Vec<Hot>
+    left_hot: Vec<Hot>
+    right_hot: Vec<Hot>
+    time_hot: Vec<Hot>
     curve: u32
     steady: bool
     drawing: bool
@@ -66,26 +98,6 @@ struct App {
     grab_y: f32
     testing: bool
     seen: Tally
-}
-
-fn flag(on: bool) -> u32 { if on { 1u32 } else { 0u32 } }
-
-fn colour(i: u64) -> bpx.Color {
-    let (r, g, b) = match i {
-        0u64 => (20u8, 20u8, 24u8),
-        1u64 => (255u8, 255u8, 255u8),
-        2u64 => (128u8, 128u8, 128u8),
-        3u64 => (180u8, 35u8, 44u8),
-        4u64 => (226u8, 110u8, 40u8),
-        5u64 => (240u8, 204u8, 60u8),
-        6u64 => (78u8, 154u8, 81u8),
-        7u64 => (47u8, 111u8, 191u8),
-        8u64 => (120u8, 70u8, 170u8),
-        9u64 => (226u8, 130u8, 170u8),
-        10u64 => (122u8, 70u8, 30u8),
-        _ => (242u8, 200u8, 165u8),
-    }
-    bpx.Color { r, g, b }
 }
 
 pub fn main() {
@@ -104,11 +116,21 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
     if !app.open("Anima", 1280u32, 900u32, app.MAXIMIZED) { return }
     app.Window.cursor(app.CROSS)
     menus()
+    let doc = blank(WIDE, HIGH)
+    let film = film_of(doc)
+    let reel: Vec<Vec<u8>> = Vec.new()
+    let top_hot: Vec<Hot> = Vec.new()
+    let left_hot: Vec<Hot> = Vec.new()
+    let right_hot: Vec<Hot> = Vec.new()
+    let time_hot: Vec<Hot> = Vec.new()
     let a = App {
-        doc: blank(WIDE, HIGH), path: "", changed: false,
-        v: app.View { zoom: 1.0, ox: 0.0, oy: 0.0, mirror: 0u32, left: 0u32, background: 5263440u32 },
-        cw: 0u32, ch: 0u32,
-        colour: 0u64, size: 12.0, erasing: false, curve: NORMAL, steady: false,
+        doc, film, path: "", changed: false,
+        v: app.View { zoom: 1.0, ox: 0.0, oy: 0.0, mirror: 0u32, left: 0u32, background: 4737099u32 },
+        cw: 0u32, ch: 0u32, k: 100u64,
+        ink: preset_colour(0u64), hue: 240.0, sat: 0.17, val: 0.09,
+        size: 12.0, tool: BRUSH, skin: true, playing: false, shown: 0u64, shrink: 1u64, reel, grab: 0u32,
+        top_hot, left_hot, right_hot, time_hot,
+        curve: NORMAL, steady: false,
         drawing: false, panning: false, last_x: 0.0, last_y: 0.0, grab_x: 0.0, grab_y: 0.0,
         testing: false, seen: tally()
     }
@@ -119,12 +141,15 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
     fit(mut a)
     marks(a)
     name(a)
-    redraw(a)
+    redraw(mut a)
     let e = app.no_event()
     while true {
         app.Window.next(mut e)
         if e.kind == app.CLOSE {
+            stop(mut a)
             if may_discard(mut a) { break }
+        } else if e.kind == app.TIMER {
+            tick(mut a)
         } else if e.kind == app.HOVER {
             watch(mut a, e)
         } else if e.kind == app.MENU {
@@ -137,10 +162,14 @@ fn run() needs { app.Window, app.Desktop, bpx.System } {
             let id = if e.mods & app.ALT != 0u32 { 0u32 } else { shortcut(e.code, e.mods) }
             if id != 0u32 { command(mut a, id) }
         } else if e.kind == app.RESIZE {
+            stop(mut a)
             measure(mut a)
-            redraw(a)
+            redraw(mut a)
         } else if e.kind == app.WHEEL {
-            zoom_at(mut a, if e.wheel > 0.0 { 1.25 } else { 0.8 }, e.x, e.y)
+            if in_canvas(a, e.x, e.y) {
+                stop(mut a)
+                zoom_at(mut a, if e.wheel > 0.0 { 1.25 } else { 0.8 }, e.x, e.y)
+            }
         } else {
             watch(mut a, e)
             pointer(mut a, e)
@@ -156,6 +185,7 @@ fn menus() needs { app.Desktop } {
     app.item(SAVE, "&Save\tCtrl+S")
     app.item(SAVE_AS, "Save &as...")
     app.item(EXPORT, "&Export PNG...")
+    app.item(EXPORT_FRAMES, "Export all &frames...")
     app.separator()
     app.item(EXIT, "E&xit")
     app.submenu("&Edit")
@@ -173,6 +203,8 @@ fn menus() needs { app.Desktop } {
     app.submenu("&Brush")
     app.item(BRUSH, "&Brush\tB")
     app.item(ERASER, "&Eraser\tE")
+    app.item(PICK, "&Pick colour\tI")
+    app.item(HAND, "&Move picture")
     app.item(SMALLER, "&Smaller\t[")
     app.item(LARGER, "&Larger\t]")
     app.separator()
@@ -192,6 +224,17 @@ fn menus() needs { app.Desktop } {
     app.item(LAYER_DOWN, "Move layer do&wn\tCtrl+PgDn")
     app.separator()
     app.item(LAYER_SHOW, "&Show layer\tH")
+    app.submenu("F&rame")
+    app.item(FRAME_ADD, "&New frame\tA")
+    app.item(FRAME_COPY, "&Duplicate frame\tD")
+    app.item(FRAME_DELETE, "De&lete frame")
+    app.separator()
+    app.item(FRAME_PREV, "&Previous frame\t,")
+    app.item(FRAME_NEXT, "Ne&xt frame\t.")
+    app.item(PLAY, "&Play or stop\tEnter")
+    app.item(ONION, "&Onion skin\tO")
+    app.item(FPS_UP, "&Faster")
+    app.item(FPS_DOWN, "&Slower")
     app.submenu("&Help")
     app.item(PEN_TEST, "&Pen test")
 }
@@ -203,7 +246,11 @@ fn measure(mut a: App) needs { app.Window } {
     app.Window.client(mut w, mut h, mut dpi)
     a.cw = w
     a.ch = h
-    a.v.left = std.num.max(dpi, 96u32) * 2u32 / 3u32
+    a.k = std.num.max(dpi, 96u32).to_u64() * 100u64 / 96u64
+    a.v.left = px(a.k, LEFT).to_u32()
+    a.v.top = px(a.k, TOP).to_u32()
+    a.v.right = px(a.k, RIGHT).to_u32()
+    a.v.bottom = px(a.k, BOTTOM).to_u32()
 }
 
 fn shortcut(key: u32, mods: u32) -> u32 {
@@ -236,6 +283,13 @@ fn shortcut(key: u32, mods: u32) -> u32 {
             33u32 => LAYER_ABOVE,
             34u32 => LAYER_BELOW,
             72u32 => LAYER_SHOW,
+            73u32 => PICK,
+            65u32 => FRAME_ADD,
+            68u32 => FRAME_COPY,
+            188u32 => FRAME_PREV,
+            190u32 => FRAME_NEXT,
+            13u32 => PLAY,
+            79u32 => ONION,
             _ => 0u32,
         }
     }
@@ -244,9 +298,17 @@ fn shortcut(key: u32, mods: u32) -> u32 {
 fn command(mut a: App, id: u32) needs { app.Window, app.Desktop, bpx.System } {
     // Files and history must not change under a stroke in progress.
     if a.drawing { return }
+    if a.playing {
+        stop(mut a)
+        if id == PLAY {
+            redraw(mut a)
+            return
+        }
+    }
     if id == NEW {
         if !may_discard(mut a) { return }
         a.doc = blank(WIDE, HIGH)
+        a.film = film_of(a.doc)
         a.path = ""
         a.changed = false
         fit(mut a)
@@ -262,6 +324,36 @@ fn command(mut a: App, id: u32) needs { app.Window, app.Desktop, bpx.System } {
         let _ = save(mut a, true)
     } else if id == EXPORT {
         export(a)
+    } else if id == EXPORT_FRAMES {
+        export_frames(a)
+    } else if id == UNDO {
+        if undo(mut a.doc) { a.changed = true }
+    } else if id == REDO {
+        if redo(mut a.doc) { a.changed = true }
+    } else if id == CLEAR {
+        clear_layer(mut a.doc)
+        if commit(mut a.doc) { a.changed = true }
+    } else if id == ZOOM_IN || id == ZOOM_OUT || id == ACTUAL {
+        let x = (a.v.left + a.cw - a.v.right).to_f32() / 2.0
+        let y = (a.v.top + a.ch - a.v.bottom).to_f32() / 2.0
+        let factor = if id == ZOOM_IN { 1.25 } else if id == ZOOM_OUT { 0.8 } else { 1.0 / a.v.zoom }
+        zoom_at(mut a, factor, x, y)
+    } else if id == FIT {
+        fit(mut a)
+    } else if id == MIRROR {
+        a.v.mirror = 1u32 - a.v.mirror
+    } else if id == BRUSH || id == ERASER || id == PICK || id == HAND {
+        a.tool = id
+    } else if id == SMALLER {
+        a.size = (a.size / 1.4).max(1.0)
+    } else if id == LARGER {
+        a.size = (a.size * 1.4).min(SIZE_MAX)
+    } else if id >= SOFT && id <= FIRM {
+        a.curve = id
+    } else if id == STEADY {
+        a.steady = !a.steady
+    } else if id == PEN_TEST {
+        if a.testing { finish_test(mut a) } else { start_test(mut a) }
     } else if id == LAYER_NEW {
         if add_layer(mut a.doc) { a.changed = true }
     } else if id == LAYER_DELETE {
@@ -277,54 +369,98 @@ fn command(mut a: App, id: u32) needs { app.Window, app.Desktop, bpx.System } {
     } else if id == LAYER_BELOW {
         if a.doc.active > 0u64 { a.doc.active -= 1u64 }
     } else if id == LAYER_SHOW {
-        a.doc.layers[a.doc.active].visible = !a.doc.layers[a.doc.active].visible
-        compose_all(mut a.doc)
+        toggle_layer(mut a, a.doc.active)
+    } else if id == FRAME_ADD || id == FRAME_COPY {
+        if add_frame(mut a.film, mut a.doc, id == FRAME_COPY) {
+            a.changed = true
+            onion(mut a.doc, a.film, a.skin)
+        }
+    } else if id == FRAME_DELETE {
+        // Frames have no undo.
+        if a.film.frames.len() > 1u64 && app.ask("Delete this frame? This cannot be undone.") == app.YES {
+            if delete_frame(mut a.film, mut a.doc) {
+                a.changed = true
+                onion(mut a.doc, a.film, a.skin)
+            }
+        }
+    } else if id == FRAME_PREV {
+        if a.film.at > 0u64 { turn_to(mut a, a.film.at - 1u64) }
+    } else if id == FRAME_NEXT {
+        turn_to(mut a, a.film.at + 1u64)
+    } else if id == ONION {
+        a.skin = !a.skin
+        onion(mut a.doc, a.film, a.skin)
+    } else if id == PLAY {
+        play(mut a)
+    } else if id == FPS_UP || id == FPS_DOWN {
+        let fps = a.film.fps
+        a.film.fps = if id == FPS_UP { std.num.min(fps + 1u32, 30u32) } else { std.num.max(fps, 2u32) - 1u32 }
         a.changed = true
-    } else if id == UNDO {
-        if undo(mut a.doc) { a.changed = true }
-    } else if id == REDO {
-        if redo(mut a.doc) { a.changed = true }
-    } else if id == CLEAR {
-        clear_layer(mut a.doc)
-        if commit(mut a.doc) { a.changed = true }
-    } else if id == ZOOM_IN {
-        zoom_at(mut a, 1.25, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
-    } else if id == ZOOM_OUT {
-        zoom_at(mut a, 0.8, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
-    } else if id == FIT {
-        fit(mut a)
-    } else if id == ACTUAL {
-        zoom_at(mut a, 1.0 / a.v.zoom, a.cw.to_f32() / 2.0, a.ch.to_f32() / 2.0)
-    } else if id == MIRROR {
-        a.v.mirror = 1u32 - a.v.mirror
-    } else if id == BRUSH {
-        a.erasing = false
-    } else if id == ERASER {
-        a.erasing = true
-    } else if id == SMALLER {
-        a.size = (a.size / 1.4).max(1.0)
-    } else if id == LARGER {
-        a.size = (a.size * 1.4).min(300.0)
-    } else if id >= SOFT && id <= FIRM {
-        a.curve = id
-    } else if id == STEADY {
-        a.steady = !a.steady
-    } else if id == PEN_TEST {
-        if a.testing { finish_test(mut a) } else { start_test(mut a) }
     }
     marks(a)
     name(a)
-    redraw(a)
+    redraw(mut a)
+}
+
+fn toggle_layer(mut a: App, i: u64) {
+    a.doc.layers[i].visible = !a.doc.layers[i].visible
+    compose_all(mut a.doc)
+    a.changed = true
+}
+
+fn turn_to(mut a: App, i: u64) {
+    if i == a.film.at || i >= a.film.frames.len() { return }
+    go(mut a.film, mut a.doc, i)
+    onion(mut a.doc, a.film, a.skin)
+}
+
+fn play(mut a: App) needs { app.Window } {
+    if a.film.frames.len() < 2u64 { return }
+    a.shrink = if a.film.w > 1280u64 { 2u64 } else { 1u64 }
+    a.reel.clear()
+    for i in 0..a.film.frames.len() {
+        a.reel.push(still(a.film, a.doc, i, a.shrink))
+    }
+    a.playing = true
+    a.shown = a.film.at
+    app.Window.timer(1000u32 / a.film.fps)
+}
+
+fn stop(mut a: App) needs { app.Window } {
+    if !a.playing { return }
+    a.playing = false
+    a.reel.clear()
+    app.Window.timer(0u32)
+    redraw(mut a)
+}
+
+fn tick(mut a: App) needs { app.Window } {
+    if !a.playing { return }
+    a.shown = (a.shown + 1u64) % a.reel.len()
+    show_reel(a)
+    draw_timeline(mut a)
+}
+
+fn show_reel(a: App) needs { app.Window } {
+    let s = a.shrink.to_f32()
+    let v = a.v
+    v.zoom = a.v.zoom * s
+    v.ox = a.v.ox / s
+    v.oy = a.v.oy / s
+    app.Window.present(a.reel[a.shown].view_of(), (a.film.w / a.shrink).to_u32(), (a.film.h / a.shrink).to_u32(), v, app.everything())
 }
 
 fn marks(a: App) needs { app.Desktop } {
     app.check(MIRROR, a.v.mirror != 0u32)
-    app.check(BRUSH, !a.erasing)
-    app.check(ERASER, a.erasing)
+    app.check(BRUSH, a.tool == BRUSH)
+    app.check(ERASER, a.tool == ERASER)
+    app.check(PICK, a.tool == PICK)
+    app.check(HAND, a.tool == HAND)
     app.check(SOFT, a.curve == SOFT)
     app.check(NORMAL, a.curve == NORMAL)
     app.check(FIRM, a.curve == FIRM)
     app.check(STEADY, a.steady)
+    app.check(ONION, a.skin)
     app.check(PEN_TEST, a.testing)
     app.check(LAYER_SHOW, a.doc.layers[a.doc.active].visible)
 }
@@ -332,10 +468,7 @@ fn marks(a: App) needs { app.Desktop } {
 fn name(a: App) needs { app.Window } {
     let star = if a.changed { "* " } else { "" }
     let file = if a.path == "" { "untitled" } else { a.path }
-    let layer = a.doc.active + 1u64
-    let count = a.doc.layers.len()
-    let hidden = if a.doc.layers[a.doc.active].visible { "" } else { " (hidden)" }
-    app.title("$star$file - Layer $layer of $count$hidden - Anima")
+    app.title("$star$file - Anima")
 }
 
 fn start_test(mut a: App) needs { app.Desktop } {
@@ -381,7 +514,7 @@ fn save(mut a: App, choose: bool) -> bool needs { app.Window, app.Desktop } {
         let .Some(chosen) = app.pick_file(true, ANIMA) else { return false }
         path = chosen
     }
-    let .Some(data) = encode_doc(a.doc) else {
+    let .Some(data) = encode(a.film, a.doc) else {
         app.message("Could not make the file.")
         return false
     }
@@ -406,17 +539,44 @@ fn export(a: App) needs { app.Desktop } {
     if !app.save_file(path, data.view_of()) { app.message("Could not write $path") }
 }
 
+/// Every frame as `name_001.png`, `name_002.png`, ...
+fn export_frames(a: App) needs { app.Desktop } {
+    let .Some(path) = app.pick_file(true, PNG) else { return }
+    let bytes = std.bytes.of_str(path)
+    let n = bytes.len()
+    if n > 4u64 && bytes.view_of()[n - 4u64] == 46u8 { bytes.truncate(n - 4u64) }
+    let .Some(stem) = (try bytes.to_str()).ok() else { return }
+    for i in 0..a.film.frames.len() {
+        let number = i + 1u64
+        let zeros = if number < 10u64 { "00" } else if number < 100u64 { "0" } else { "" }
+        let file = "${stem}_$zeros$number.png"
+        let flat = still(a.film, a.doc, i, 1u64)
+        let picture = image.Image { w: a.film.w.to_u32(), h: a.film.h.to_u32(), pixels: flat }
+        let .Some(data) = (try image.png.encode(picture)).ok() else {
+            app.message("Could not make the PNG.")
+            return
+        }
+        if !app.save_file(file, data.view_of()) {
+            app.message("Could not write $file")
+            return
+        }
+    }
+    let count = a.film.frames.len()
+    app.message("Wrote $count pictures.")
+}
+
 fn open_file(mut a: App, path: str) needs { app.Desktop, bpx.System } {
     let .Some(bytes) = bpx.read_file(path, 300000000u32) else {
         app.message("Could not read $path")
         return
     }
     if is_doc(bytes.view_of()) {
-        let .Some(doc) = decode_doc(bytes.view_of()) else {
+        let .Some((film, doc)) = decode(bytes.view_of()) else {
             app.message("This Anima picture is damaged: $path")
             return
         }
         a.doc = doc
+        a.film = film
         a.path = path.clone()
     } else {
         let .Some(img) = decode_picture(bytes.view_of()) else {
@@ -424,9 +584,11 @@ fn open_file(mut a: App, path: str) needs { app.Desktop, bpx.System } {
             return
         }
         a.doc = import(img)
+        a.film = film_of(a.doc)
         // Saving writes an .anima file, so ask for its name.
         a.path = ""
     }
+    onion(mut a.doc, a.film, a.skin)
     a.changed = false
 }
 
@@ -435,18 +597,64 @@ fn fit(mut a: App) { a.v = app.fit(a.v, a.cw, a.ch, a.doc.w.to_u32(), a.doc.h.to
 fn picture_x(a: App, x: f32) -> f32 { app.picture_x(a.v, a.cw, x) }
 fn picture_y(a: App, y: f32) -> f32 { app.picture_y(a.v, y) }
 
-fn zoom_at(mut a: App, factor: f32, x: f32, y: f32) needs { app.Window } {
-    a.v = app.zoom_to(a.v, a.cw, (a.v.zoom * factor).max(0.05).min(32.0), x, y)
-    redraw(a)
+fn in_canvas(a: App, x: f32, y: f32) -> bool {
+    x >= a.v.left.to_f32() && x < (a.cw - a.v.right).to_f32() && y >= a.v.top.to_f32() && y < (a.ch - a.v.bottom).to_f32()
 }
 
-fn redraw(a: App) needs { app.Window } {
-    show(a, app.everything())
-    tool_bar(a)
+fn zoom_at(mut a: App, factor: f32, x: f32, y: f32) needs { app.Window } {
+    a.v = app.zoom_to(a.v, a.cw, (a.v.zoom * factor).max(0.05).min(32.0), x, y)
+    redraw(mut a)
+}
+
+fn blit(p: Panel) needs { app.Window } {
+    app.Window.blit(p.art.px.view_of(), p.art.w.to_u32(), p.art.h.to_u32(), p.x.to_u32(), p.y.to_u32())
+}
+
+/// Whether the window has room for the panels.
+fn roomy(a: App) -> bool { a.cw > a.v.left + a.v.right && a.ch > a.v.top + a.v.bottom }
+
+fn draw_top(mut a: App) needs { app.Window } {
+    if !roomy(a) { return }
+    let p = top_bar(a)
+    blit(p)
+    let Panel { art: _, x: _, y: _, k: _, hot } = p
+    a.top_hot = hot
+}
+
+fn draw_left(mut a: App) needs { app.Window } {
+    if !roomy(a) { return }
+    let p = left_bar(a, (a.ch - a.v.top - a.v.bottom).to_u64())
+    blit(p)
+    let Panel { art: _, x: _, y: _, k: _, hot } = p
+    a.left_hot = hot
+}
+
+fn draw_right(mut a: App) needs { app.Window } {
+    if !roomy(a) { return }
+    let p = right_dock(a, (a.ch - a.v.top - a.v.bottom).to_u64())
+    blit(p)
+    let Panel { art: _, x: _, y: _, k: _, hot } = p
+    a.right_hot = hot
+}
+
+fn draw_timeline(mut a: App) needs { app.Window } {
+    if !roomy(a) { return }
+    let p = timeline(a, if a.playing { a.shown } else { a.film.at })
+    blit(p)
+    let Panel { art: _, x: _, y: _, k: _, hot } = p
+    a.time_hot = hot
 }
 
 fn show(a: App, area: app.Rect) needs { app.Window } {
     app.Window.present(a.doc.pixels.view_of(), a.doc.w.to_u32(), a.doc.h.to_u32(), a.v, area)
+}
+
+fn redraw(mut a: App) needs { app.Window } {
+    if a.playing { show_reel(a) } else { show(a, app.everything()) }
+    draw_top(mut a)
+    draw_left(mut a)
+    draw_right(mut a)
+    draw_timeline(mut a)
 }
 
 /// Draw or erase one segment and show what it covered.
@@ -454,7 +662,7 @@ fn segment(mut a: App, x: f32, y: f32, width: f32, erasing: bool) needs { app.Wi
     if erasing {
         erase(mut a.doc, a.last_x, a.last_y, x, y, width)
     } else {
-        paint(mut a.doc, a.last_x, a.last_y, x, y, width, colour(a.colour))
+        paint(mut a.doc, a.last_x, a.last_y, x, y, width, a.ink)
     }
     let pad = width / 2.0 + 2.0
     show(a, app.client_rect(a.v, a.cw, a.last_x.min(x) - pad, a.last_y.min(y) - pad, a.last_x.max(x) + pad, a.last_y.max(y) + pad))
@@ -462,23 +670,134 @@ fn segment(mut a: App, x: f32, y: f32, width: f32, erasing: bool) needs { app.Wi
     a.last_y = y
 }
 
+fn find(hot: Vec<Hot>, x: u64, y: u64) -> Option<Hot> {
+    for i in 0..hot.len() {
+        let h = hot[i]
+        if x >= h.x0 && x < h.x1 && y >= h.y0 && y < h.y1 { return .Some(h) }
+    }
+    .None
+}
+
+fn under(a: App, x: f32, y: f32) -> Option<Hot> {
+    let cx = clip(x, a.cw.to_u64())
+    let cy = clip(y, a.ch.to_u64())
+    if y < a.v.top.to_f32() { return find(a.top_hot, cx, cy) }
+    if y >= (a.ch - a.v.bottom).to_f32() { return find(a.time_hot, cx, cy) }
+    if x < a.v.left.to_f32() { return find(a.left_hot, cx, cy) }
+    find(a.right_hot, cx, cy)
+}
+
+fn set_ink(mut a: App, ink: bpx.Color) {
+    let (h, s, v) = to_hsv(ink)
+    a.ink = ink
+    // Grey has no hue: keep the picker where it was.
+    if s > 0.0 { a.hue = h }
+    a.sat = s
+    a.val = v
+}
+
+/// Follow a drag on the size slider or the colour picker.
+fn drag(mut a: App, h: Hot, x: f32, y: f32) needs { app.Window } {
+    let fx = ((x - h.x0.to_f32()) / (h.x1 - h.x0).to_f32()).max(0.0).min(1.0)
+    let fy = ((y - h.y0.to_f32()) / (h.y1 - h.y0).to_f32()).max(0.0).min(1.0)
+    if h.id == SIZE_SLIDER {
+        a.size = (fx * fx * SIZE_MAX).max(1.0)
+        draw_top(mut a)
+        return
+    }
+    if h.id == HUE_BAR {
+        a.hue = fx * 359.0
+    } else {
+        a.sat = fx
+        a.val = 1.0 - fy
+    }
+    a.ink = from_hsv(a.hue, a.sat, a.val)
+    draw_left(mut a)
+    draw_right(mut a)
+}
+
+fn tapped(mut a: App, x: f32, y: f32) needs { app.Window, app.Desktop, bpx.System } {
+    let .Some(h) = under(a, x, y) else { return }
+    if h.id < SIZE_SLIDER {
+        command(mut a, h.id)
+        return
+    }
+    if h.id == SIZE_SLIDER || h.id == SV_BOX || h.id == HUE_BAR {
+        stop(mut a)
+        a.grab = h.id
+        drag(mut a, h, x, y)
+        return
+    }
+    stop(mut a)
+    if h.id == SWATCH {
+        set_ink(mut a, preset_colour(h.arg))
+        if a.tool != BRUSH { a.tool = BRUSH }
+    } else if h.id == LAYER_ROW {
+        a.doc.active = h.arg
+    } else if h.id == LAYER_EYE {
+        toggle_layer(mut a, h.arg)
+    } else if h.id == FRAME_CELL {
+        turn_to(mut a, h.arg)
+    }
+    marks(a)
+    name(a)
+    redraw(mut a)
+}
+
+/// Take the colour of the topmost paint at a picture point.
+fn pick(mut a: App, x: f32, y: f32) needs { app.Window } {
+    if x < 0.0 || y < 0.0 || x >= a.doc.w.to_f32() || y >= a.doc.h.to_f32() { return }
+    let o = (y.to_u64() * a.doc.w + x.to_u64()) * 4u64
+    let i = a.doc.layers.len()
+    let found = preset_colour(1u64)
+    while i > 0u64 {
+        i -= 1u64
+        let alpha = a.doc.layers[i].pixels[o + 3u64].to_u32()
+        if !a.doc.layers[i].visible || alpha < 128u32 { continue }
+        let r = (a.doc.layers[i].pixels[o].to_u32() * 255u32 / alpha).to_u8()
+        let g = (a.doc.layers[i].pixels[o + 1u64].to_u32() * 255u32 / alpha).to_u8()
+        let b = (a.doc.layers[i].pixels[o + 2u64].to_u32() * 255u32 / alpha).to_u8()
+        found = rgb(r, g, b)
+        break
+    }
+    set_ink(mut a, found)
+    draw_left(mut a)
+    draw_right(mut a)
+}
+
+/// The widget being dragged, wherever the pointer has gone.
+fn dragged(a: App) -> Option<Hot> {
+    let hot = if a.grab == SIZE_SLIDER { a.top_hot.clone() } else { a.right_hot.clone() }
+    for i in 0..hot.len() {
+        if hot[i].id == a.grab { return .Some(hot[i]) }
+    }
+    .None
+}
+
 fn pointer(mut a: App, e: app.Event) needs { app.Window, app.Desktop, bpx.System } {
     if e.kind == app.UP || e.kind == app.CANCEL {
-        if a.drawing && commit(mut a.doc) && !a.changed {
-            a.changed = true
-            name(a)
+        if a.drawing && commit(mut a.doc) {
+            if !a.changed {
+                a.changed = true
+                name(a)
+            }
+            // Thumbnails follow the stroke.
+            draw_right(mut a)
+            draw_timeline(mut a)
         }
         a.drawing = false
         a.panning = false
+        a.grab = 0u32
         return
     }
     if e.kind == app.DOWN {
-        if e.x < a.v.left.to_f32() {
+        if !in_canvas(a, e.x, e.y) {
             tapped(mut a, e.x, e.y)
             return
         }
-        // Space or the middle button drags the view.
-        if e.mods & app.SPACE != 0u32 || e.buttons & app.MIDDLE != 0u32 {
+        stop(mut a)
+        // Space, the middle button or the move tool drags the view.
+        if e.mods & app.SPACE != 0u32 || e.buttons & app.MIDDLE != 0u32 || a.tool == HAND {
             a.panning = true
             a.grab_x = picture_x(a, e.x)
             a.grab_y = picture_y(a, e.y)
@@ -486,21 +805,29 @@ fn pointer(mut a: App, e: app.Event) needs { app.Window, app.Desktop, bpx.System
         }
         // The right button is left alone.
         if e.tool == app.MOUSE && e.buttons & app.PRIMARY == 0u32 { return }
+        if a.tool == PICK || e.mods & app.CTRL != 0u32 {
+            pick(mut a, picture_x(a, e.x), picture_y(a, e.y))
+            return
+        }
         // Painting on a hidden layer would change nothing on screen.
         if !a.doc.layers[a.doc.active].visible { return }
         a.drawing = true
         a.last_x = picture_x(a, e.x)
         a.last_y = picture_y(a, e.y)
     }
+    if a.grab != 0u32 {
+        if dragged(a) is .Some(h) { drag(mut a, h, e.x, e.y) }
+        return
+    }
     if a.panning {
         a.v = app.anchor(a.v, a.cw, a.grab_x, a.grab_y, e.x, e.y)
-        redraw(a)
+        show(a, app.everything())
         return
     }
     if !a.drawing || (e.kind != app.DOWN && e.kind != app.MOVE) { return }
     let force = if e.has_pressure != 0u32 { e.pressure.min(1.0) } else { 1.0 }
     let shaped = if a.curve == SOFT { force.sqrt() } else if a.curve == FIRM { force * force } else { force }
-    let erasing = a.erasing || e.tool == app.ERASER
+    let erasing = a.tool == ERASER || e.tool == app.ERASER
     let width = (a.size * (0.1 + 0.9 * shaped)).max(1.0) * (if erasing { 3.0 } else { 1.0 })
     let x = picture_x(a, e.x)
     let y = picture_y(a, e.y)
@@ -510,99 +837,4 @@ fn pointer(mut a: App, e: app.Event) needs { app.Window, app.Desktop, bpx.System
         y = a.last_y + (y - a.last_y) * 0.35
     }
     segment(mut a, x, y, width, erasing)
-}
-
-// The tool bar is a column of square cells, two colours to a row:
-// brush, eraser, undo, redo, five sizes, then the colours.
-const SIZES: u64 = 5u64
-
-fn preset(i: u64) -> f32 {
-    match i {
-        0u64 => 3.0,
-        1u64 => 6.0,
-        2u64 => 12.0,
-        3u64 => 28.0,
-        _ => 64.0,
-    }
-}
-
-/// Height of one cell: the bar's width, less when the window is short.
-fn cell(a: App) -> f32 {
-    let rows = 4u64 + SIZES + COLOURS / 2u64
-    a.v.left.to_f32().min(a.ch.to_f32() / rows.to_f32())
-}
-
-fn tapped(mut a: App, x: f32, y: f32) needs { app.Window, app.Desktop, bpx.System } {
-    let row = clip(y / cell(a), 1000u64)
-    if row == 0u64 { command(mut a, BRUSH) }
-    else if row == 1u64 { command(mut a, ERASER) }
-    else if row == 2u64 { command(mut a, UNDO) }
-    else if row == 3u64 { command(mut a, REDO) }
-    else if row < 4u64 + SIZES {
-        a.size = preset(row - 4u64)
-        redraw(a)
-    } else {
-        swatch(mut a, x, y)
-    }
-}
-
-fn swatch(mut a: App, x: f32, y: f32) needs { app.Window, app.Desktop } {
-    let top = cell(a) * (4u64 + SIZES).to_f32()
-    let row = clip((y - top) / cell(a), 1000u64)
-    let i = row * 2u64 + (if x < a.v.left.to_f32() / 2.0 { 0u64 } else { 1u64 })
-    if i >= COLOURS { return }
-    a.colour = i
-    a.erasing = false
-    marks(a)
-    redraw(a)
-}
-
-fn dot(mut out: [u8], w: u64, x: f32, y: f32, d: f32, ink: bpx.Color) {
-    bpx.line(mut out, w, x, y, x, y, d, ink)
-}
-
-fn tool_bar(a: App) needs { app.Window } {
-    let w = a.v.left.to_u64()
-    let h = a.ch.to_u64()
-    if w == 0u64 || h == 0u64 { return }
-    let out: Vec<u8> = std.Vec.filled(w * h * 4u64, 0u8)
-    for i in 0..w * h {
-        out[i * 4u64] = 38u8
-        out[i * 4u64 + 1u64] = 33u8
-        out[i * 4u64 + 2u64] = 30u8
-        out[i * 4u64 + 3u64] = 255u8
-    }
-    let c = cell(a)
-    let mid = w.to_f32() / 2.0
-    let pale = bpx.Color { r: 232u8, g: 220u8, b: 196u8 }
-    let picked = bpx.Color { r: 180u8, g: 35u8, b: 44u8 }
-    // The chosen tool and size sit on a red disc.
-    dot(mut out, w, mid, c * (if a.erasing { 1.5 } else { 0.5 }), c * 0.9, picked)
-    for i in 0..SIZES {
-        let y = c * (4.5 + i.to_f32())
-        if a.size == preset(i) { dot(mut out, w, mid, y, c * 0.9, picked) }
-        dot(mut out, w, mid, y, c * (0.12 + 0.14 * i.to_f32()), pale)
-    }
-    // Brush: a slanted stroke with a tip. Eraser: a blunt block.
-    bpx.line(mut out, w, mid - c * 0.2, c * 0.7, mid + c * 0.22, c * 0.28, c * 0.1, pale)
-    dot(mut out, w, mid - c * 0.2, c * 0.7, c * 0.24, pale)
-    bpx.line(mut out, w, mid - c * 0.12, c * 1.62, mid + c * 0.12, c * 1.38, c * 0.3, pale)
-    // Undo and redo arrows.
-    for i in 0..2u64 {
-        let y = c * (2.5 + i.to_f32())
-        let side: f32 = if i == 0u64 { -1.0 } else { 1.0 }
-        let tip = mid + side * c * 0.28
-        bpx.line(mut out, w, mid - c * 0.28, y, mid + c * 0.28, y, c * 0.08, pale)
-        bpx.line(mut out, w, tip, y, tip - side * c * 0.18, y - c * 0.18, c * 0.08, pale)
-        bpx.line(mut out, w, tip, y, tip - side * c * 0.18, y + c * 0.18, c * 0.08, pale)
-    }
-    let top = c * (4u64 + SIZES).to_f32()
-    for i in 0..COLOURS {
-        let x = mid * (0.5 + (i % 2u64).to_f32())
-        let y = top + c * ((i / 2u64).to_f32() + 0.5)
-        let d = mid.min(c)
-        if i == a.colour { dot(mut out, w, x, y, d * 0.98, pale) }
-        dot(mut out, w, x, y, d * 0.78, colour(i))
-    }
-    app.Window.strip(out.view_of(), a.v.left, a.ch)
 }

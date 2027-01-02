@@ -80,22 +80,51 @@ test "layer add, move, merge and delete all undo in order" {
     assert(d.layers.len() == 1u64 && at(d, 20u64, 20u64) == 0u8)
 }
 
-test "a saved file keeps layers, order and visibility" {
+test "a saved file keeps frames, layers, order and visibility" {
     let d = blank(100u64, 40u64)
+    let film = film_of(d)
     dab(mut d, 20.0, red())
     assert(add_layer(mut d))
     dab(mut d, 60.0, ink())
     d.layers[1u64].visible = false
     compose_all(mut d)
-    let .Some(data) = encode_doc(d) else { assert(false)
+    assert(add_frame(mut film, mut d, false))
+    // The new frame keeps which layers are hidden.
+    assert(d.active == 1u64 && !d.layers[1u64].visible)
+    d.active = 0u64
+    dab(mut d, 40.0, ink())
+    film.fps = 8u32
+    let .Some(data) = encode(film, d) else { assert(false)
         return }
-    let .Some(back) = decode_doc(data.view_of()) else { assert(false)
+    let .Some((back, first)) = decode(data.view_of()) else { assert(false)
         return }
-    assert(back.layers.len() == 2u64 && !back.layers[1u64].visible)
-    assert(at(back, 20u64, 20u64) == 200u8 && at(back, 60u64, 20u64) == 255u8)
-    for i in 0..d.layers[1u64].pixels.len() {
-        assert(back.layers[1u64].pixels[i] == d.layers[1u64].pixels[i])
-    }
+    assert(back.frames.len() == 2u64 && back.fps == 8u32)
+    assert(first.layers.len() == 2u64 && !first.layers[1u64].visible)
+    assert(at(first, 20u64, 20u64) == 200u8 && at(first, 60u64, 20u64) == 255u8)
+    go(mut back, mut first, 1u64)
+    assert(at(first, 40u64, 20u64) == 0u8 && at(first, 20u64, 20u64) == 255u8)
     data.truncate(data.len() - 3u64)
-    assert(decode_doc(data.view_of()).is_none())
+    assert(decode(data.view_of()).is_none())
+}
+
+test "frames keep their paint and history when switched" {
+    let d = blank(100u64, 40u64)
+    let film = film_of(d)
+    dab(mut d, 20.0, red())
+    assert(add_frame(mut film, mut d, true))
+    assert(film.at == 1u64 && at(d, 20u64, 20u64) == 200u8)
+    dab(mut d, 60.0, ink())
+    go(mut film, mut d, 0u64)
+    assert(at(d, 60u64, 20u64) == 255u8)
+    assert(undo(mut d))
+    assert(at(d, 20u64, 20u64) == 255u8)
+    go(mut film, mut d, 1u64)
+    assert(at(d, 60u64, 20u64) == 0u8 && at(d, 20u64, 20u64) == 200u8)
+    onion(mut d, film, true)
+    assert(undo(mut d))
+    // The onion skin is shown, never painted into the layers.
+    assert(d.layers[0u64].pixels[(20u64 * 100u64 + 60u64) * 4u64 + 3u64] == 0u8)
+    onion(mut d, film, false)
+    assert(delete_frame(mut film, mut d))
+    assert(film.frames.len() == 1u64 && film.at == 0u64 && !delete_frame(mut film, mut d))
 }

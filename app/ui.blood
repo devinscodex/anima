@@ -1,0 +1,149 @@
+namespace anima
+
+// Drawing for the panels: shapes, text and colour. Panels are opaque RGBA.
+
+struct Art {
+    w: u64
+    h: u64
+    px: Vec<u8>
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> bpx.Color { bpx.Color { r, g, b } }
+
+// The theme.
+fn panel_ink() -> bpx.Color { rgb(49u8, 49u8, 52u8) }
+fn well_ink() -> bpx.Color { rgb(35u8, 35u8, 38u8) }
+fn raised_ink() -> bpx.Color { rgb(66u8, 66u8, 70u8) }
+fn edge_ink() -> bpx.Color { rgb(24u8, 24u8, 26u8) }
+fn text_ink() -> bpx.Color { rgb(222u8, 222u8, 226u8) }
+fn dim_ink() -> bpx.Color { rgb(148u8, 148u8, 154u8) }
+fn accent_ink() -> bpx.Color { rgb(180u8, 35u8, 44u8) }
+
+fn art(w: u64, h: u64, ground: bpx.Color) -> Art {
+    let out = Art { w, h, px: std.Vec.filled(w * h * 4u64, 255u8) }
+    block(mut out, 0u64, 0u64, w, h, ground)
+    out
+}
+
+fn put(mut a: Art, x: u64, y: u64, ink: bpx.Color) {
+    let o = (y * a.w + x) * 4u64
+    a.px[o] = ink.r
+    a.px[o + 1u64] = ink.g
+    a.px[o + 2u64] = ink.b
+}
+
+fn block(mut a: Art, x: u64, y: u64, w: u64, h: u64, ink: bpx.Color) {
+    for row in std.num.min(y, a.h)..std.num.min(y + h, a.h) {
+        for col in std.num.min(x, a.w)..std.num.min(x + w, a.w) {
+            put(mut a, col, row, ink)
+        }
+    }
+}
+
+fn stroke(mut a: Art, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: bpx.Color) {
+    bpx.line(mut a.px, a.w, x0, y0, x1, y1, width, ink)
+}
+
+fn disc(mut a: Art, x: f32, y: f32, d: f32, ink: bpx.Color) { stroke(mut a, x, y, x, y, d, ink) }
+
+/// A filled box with rounded corners.
+fn pill(mut a: Art, x: u64, y: u64, w: u64, h: u64, radius: u64, ink: bpx.Color) {
+    let r = std.num.min(radius, std.num.min(w, h) / 2u64)
+    block(mut a, x + r, y, w - 2u64 * r, h, ink)
+    block(mut a, x, y + r, w, h - 2u64 * r, ink)
+    let d = (2u64 * r).to_f32()
+    if r == 0u64 { return }
+    disc(mut a, (x + r).to_f32(), (y + r).to_f32(), d, ink)
+    disc(mut a, (x + w - r).to_f32(), (y + r).to_f32(), d, ink)
+    disc(mut a, (x + r).to_f32(), (y + h - r).to_f32(), d, ink)
+    disc(mut a, (x + w - r).to_f32(), (y + h - r).to_f32(), d, ink)
+}
+
+fn glyph(c: u8, big: bool) -> (u64, u64) {
+    let i = (c - 32u8).to_u64()
+    if big { (BIG_W[i].to_u64(), BIG_AT[i].to_u64()) } else { (SMALL_W[i].to_u64(), SMALL_AT[i].to_u64()) }
+}
+
+fn text_width(s: str, big: bool) -> u64 {
+    let bytes = std.bytes.of_str(s)
+    let n = 0u64
+    for i in 0..bytes.len() {
+        let c = bytes.view_of()[i]
+        if c >= 32u8 && c < 127u8 {
+            let (w, _) = glyph(c, big)
+            n += w
+        }
+    }
+    n
+}
+
+/// Printable ASCII with its top left at (`x`, `y`).
+fn write(mut a: Art, x: u64, y: u64, s: str, ink: bpx.Color, big: bool) {
+    let bytes = std.bytes.of_str(s)
+    let high = if big { BIG_H } else { SMALL_H }
+    let left = x
+    for i in 0..bytes.len() {
+        let c = bytes.view_of()[i]
+        if c < 32u8 || c >= 127u8 { continue }
+        let (w, from) = glyph(c, big)
+        for row in 0..high {
+            for col in 0..w {
+                if left + col >= a.w || y + row >= a.h { continue }
+                let at = from + row * w + col
+                let cover = (if big { BIG[at] } else { SMALL[at] }).to_u32()
+                if cover == 0u32 { continue }
+                let o = ((y + row) * a.w + left + col) * 4u64
+                a.px[o] = (scale(ink.r, cover) + scale(a.px[o], 255u32 - cover)).to_u8()
+                a.px[o + 1u64] = (scale(ink.g, cover) + scale(a.px[o + 1u64], 255u32 - cover)).to_u8()
+                a.px[o + 2u64] = (scale(ink.b, cover) + scale(a.px[o + 2u64], 255u32 - cover)).to_u8()
+            }
+        }
+        left += w
+    }
+}
+
+/// An opaque `sw` x `sh` picture stretched into a box.
+fn picture(mut a: Art, x: u64, y: u64, w: u64, h: u64, src: [u8], sw: u64, sh: u64) {
+    for row in 0..h {
+        for col in 0..w {
+            if x + col >= a.w || y + row >= a.h { continue }
+            let from = (row * sh / h * sw + col * sw / w) * 4u64
+            put(mut a, x + col, y + row, rgb(src[from], src[from + 1u64], src[from + 2u64]))
+        }
+    }
+}
+
+/// Hue 0..360, saturation and value 0..1.
+fn from_hsv(h: f32, s: f32, v: f32) -> bpx.Color {
+    let sector = (h / 60.0).to_u32() % 6u32
+    let part = h / 60.0 - (h / 60.0).to_u32().to_f32()
+    let low = v * (1.0 - s)
+    let falling = v * (1.0 - s * part)
+    let rising = v * (1.0 - s * (1.0 - part))
+    let (r, g, b) = match sector {
+        0u32 => (v, rising, low),
+        1u32 => (falling, v, low),
+        2u32 => (low, v, rising),
+        3u32 => (low, falling, v),
+        4u32 => (rising, low, v),
+        _ => (v, low, falling),
+    }
+    rgb((r * 255.0 + 0.5).to_u8(), (g * 255.0 + 0.5).to_u8(), (b * 255.0 + 0.5).to_u8())
+}
+
+fn to_hsv(c: bpx.Color) -> (f32, f32, f32) {
+    let r = c.r.to_f32() / 255.0
+    let g = c.g.to_f32() / 255.0
+    let b = c.b.to_f32() / 255.0
+    let v = r.max(g).max(b)
+    let span = v - r.min(g).min(b)
+    if span <= 0.0 { return (0.0, 0.0, v) }
+    let h = if v == r {
+        (g - b) / span
+    } else if v == g {
+        (b - r) / span + 2.0
+    } else {
+        (r - g) / span + 4.0
+    }
+    (if h < 0.0 { h * 60.0 + 360.0 } else { h * 60.0 }, span / v, v)
+}

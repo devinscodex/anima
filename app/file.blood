@@ -1,10 +1,12 @@
 namespace anima
 
-// The .anima file: the layers, each a PNG of its premultiplied pixels.
-// "ANIMA1\n", layer count, then per layer from the bottom: visible (1 byte),
-// PNG length, PNG. Numbers are 32-bit, least significant byte first.
+// The .anima file: "ANIMA2\n", frames per second, frame count, then per frame a
+// layer count and per layer from the bottom: visible (1 byte), PNG length, PNG
+// of the premultiplied pixels. Numbers are 32-bit, least significant byte
+// first. "ANIMA1\n" files hold one frame's layer count and layers.
 
-const MAGIC: str = "ANIMA1\n"
+const MAGIC: str = "ANIMA2\n"
+const FIRST: str = "ANIMA1\n"
 /// Largest side of a picture opened from a file.
 const LARGEST: u64 = 4096u64
 
@@ -22,44 +24,54 @@ fn read_u32(data: [u8], at: u64) -> u32 {
     v
 }
 
-fn encode_doc(d: Doc) -> Option<Vec<u8>> {
-    let out: Vec<u8> = Vec.new()
-    let magic = std.bytes.of_str(MAGIC)
-    for i in 0..magic.len() {
-        out.push(magic.view_of()[i])
-    }
-    push_u32(mut out, d.layers.len().to_u32())
-    for i in 0..d.layers.len() {
-        let picture = image.Image { w: d.w.to_u32(), h: d.h.to_u32(), pixels: d.layers[i].pixels.clone() }
-        let .Some(png) = (try image.png.encode(picture)).ok() else { return .None }
-        out.push(if d.layers[i].visible { 1u8 } else { 0u8 })
+fn encode_layers(mut out: Vec<u8>, layers: Vec<Layer>, w: u64, h: u64) -> bool {
+    push_u32(mut out, layers.len().to_u32())
+    for i in 0..layers.len() {
+        let picture = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: layers[i].pixels.clone() }
+        let .Some(png) = (try image.png.encode(picture)).ok() else { return false }
+        out.push(if layers[i].visible { 1u8 } else { 0u8 })
         push_u32(mut out, png.len().to_u32())
         for j in 0..png.len() {
             out.push(png[j])
         }
     }
+    true
+}
+
+fn encode(film: Film, d: Doc) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.new()
+    let magic = std.bytes.of_str(MAGIC)
+    for i in 0..magic.len() {
+        out.push(magic.view_of()[i])
+    }
+    push_u32(mut out, film.fps)
+    push_u32(mut out, film.frames.len().to_u32())
+    for i in 0..film.frames.len() {
+        let layers = layers_of(film, d, i)
+        if !encode_layers(mut out, layers, film.w, film.h) { return .None }
+    }
     .Some(out)
 }
 
-fn is_doc(data: [u8]) -> bool {
-    let magic = std.bytes.of_str(MAGIC)
-    if data.len() < magic.len() { return false }
-    for i in 0..magic.len() {
-        if data[i] != magic.view_of()[i] { return false }
+fn starts(data: [u8], magic: str) -> bool {
+    let m = std.bytes.of_str(magic)
+    if data.len() < m.len() { return false }
+    for i in 0..m.len() {
+        if data[i] != m.view_of()[i] { return false }
     }
     true
 }
 
-/// `.None` when the file is damaged or too large.
-fn decode_doc(data: [u8]) -> Option<Doc> {
-    let at = std.bytes.of_str(MAGIC).len()
-    if !is_doc(data) || data.len() < at + 4u64 { return .None }
+fn is_doc(data: [u8]) -> bool { starts(data, MAGIC) || starts(data, FIRST) }
+
+/// One frame's layers from `at`, which is moved past them. `w` and `h` are set
+/// by the first picture and required of the rest.
+fn decode_layers(data: [u8], mut at: u64, mut w: u64, mut h: u64) -> Option<Vec<Layer>> {
+    if data.len() < at + 4u64 { return .None }
     let count = read_u32(data, at).to_u64()
     at += 4u64
     if count == 0u64 || count > LAYERS { return .None }
     let layers: Vec<Layer> = Vec.new()
-    let w = 0u64
-    let h = 0u64
     for i in 0..count {
         if data.len() < at + 5u64 { return .None }
         let visible = data[at] != 0u8
@@ -70,7 +82,7 @@ fn decode_doc(data: [u8]) -> Option<Doc> {
         std.Vec.copy_from_slice(mut png, 0u64, data, at, n)
         at += n
         let .Some(img) = decode_picture(png.view_of()) else { return .None }
-        if i == 0u64 {
+        if w == 0u64 {
             w = img.w.to_u64()
             h = img.h.to_u64()
         } else if img.w.to_u64() != w || img.h.to_u64() != h {
@@ -78,7 +90,33 @@ fn decode_doc(data: [u8]) -> Option<Doc> {
         }
         layers.push(Layer { visible, pixels: img.pixels.clone() })
     }
-    .Some(of_layers(w, h, move layers))
+    .Some(layers)
+}
+
+/// The film and its first frame; `.None` when the file is damaged or too large.
+fn decode(data: [u8]) -> Option<(Film, Doc)> {
+    if !is_doc(data) { return .None }
+    let at = std.bytes.of_str(MAGIC).len()
+    let fps = 12u32
+    let count = 1u64
+    if starts(data, MAGIC) {
+        if data.len() < at + 8u64 { return .None }
+        fps = read_u32(data, at)
+        count = read_u32(data, at + 4u64).to_u64()
+        at += 8u64
+    }
+    if count == 0u64 || count > FRAMES || fps == 0u32 || fps > 60u32 { return .None }
+    let w = 0u64
+    let h = 0u64
+    let .Some(first) = decode_layers(data, mut at, mut w, mut h) else { return .None }
+    let d = of_layers(w, h, move first)
+    let film = film_of(d)
+    film.fps = fps
+    for i in 1..count {
+        let .Some(layers) = decode_layers(data, mut at, mut w, mut h) else { return .None }
+        film.frames.push(stash(of_layers(w, h, move layers)))
+    }
+    .Some((film, d))
 }
 
 /// A picture within the size limit.
